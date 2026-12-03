@@ -26,6 +26,7 @@ setup(
             'intruder_controller = perimeter_defense_sim.intruder_controller_node:main',
             'truth_markers = perimeter_defense_sim.truth_markers_node:main',
             'soldier_controller = perimeter_defense_sim.soldier_controller_node:main',
+            'radio_channel = perimeter_defense_sim.radio_channel_node:main',
         ],
     },
 )

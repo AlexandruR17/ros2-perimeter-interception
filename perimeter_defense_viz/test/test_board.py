@@ -1,8 +1,8 @@
 """Contact register of the status board."""
 
 from perimeter_defense_viz.board import (ALERT, DETAINED, DISPATCHED, ESCORTING, FRIEND, HOSTILE,
-                                         NEUTRALIZED, TRACKED, UNKNOWN, ContactRegister, TrackInfo,
-                                         format_elapsed)
+                                         NEUTRALIZED, ON_SCENE, TRACKED, UNKNOWN, ContactRegister,
+                                         TrackInfo, format_elapsed)
 
 
 def inside(p):
@@ -77,3 +77,18 @@ def test_reacquired_contact_keeps_its_entry():
     [e] = reg.rows(6)
     assert e.track_id == 7 and e.label == 'T7 (T1)' and e.via == 'BREACH NORTH'
     assert e.status == 'TRACKED'
+
+
+def test_contain_mode_soldier_on_the_way_does_not_end_the_contact():
+    reg = ContactRegister(inside, (20.5, 9.2))
+    reg.update([info(1, TRACKED, HOSTILE, xy=(25.0, 14.0))], {'LUP-2': (13, 1)}, {}, 1.0)
+    [e] = reg.rows(6)
+    assert e.status == 'TRACKED' and e.robot == 'LUP-2 WARN'
+    reg.update([info(1, TRACKED, HOSTILE, xy=(25.0, 14.0), v=(0.0, 0.0))], {'LUP-2': (14, 1)},
+               {1: ('GIR-1', DISPATCHED)}, 5.0)
+    assert e.status == 'TRACKED' and e.custody_text == 'GIR-1 EN ROUTE' and e.active
+    reg.update([info(1, TRACKED, HOSTILE, xy=(25.0, 14.0), v=(0.0, 0.0))], {'LUP-2': (14, 1)},
+               {1: ('GIR-1', ON_SCENE)}, 20.0)
+    assert e.status == 'TRACKED' and e.custody_text == 'GIR-1 ON SCENE'
+    reg.update([info(1, NEUTRALIZED, HOSTILE, xy=(25.0, 14.0))], {}, {1: ('GIR-1', ON_SCENE)}, 25.0)
+    assert e.status == 'CAPTURED' and not e.active

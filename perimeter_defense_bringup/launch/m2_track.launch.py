@@ -9,6 +9,18 @@ transponders (recognised as FRIEND), radio spot reports when they see the
 intruder, and escort a captured intruder to the detention building instead
 of the UGV.
 
+P1 mission (engagement:=contain, default): the UGVs never capture. The
+engaged UGV blocks the intruder in front of him, warns him by loudspeaker and
+keeps contact; the quick reaction soldier GIR-1 (qrf:=true, default) comes,
+and after the operator confirms the hand-over (dashboard ACK, or
+"HANDOVER <id>" on /c2/ack) escorts him to the detention building. The
+intruder's reaction to the warnings is on_warning:=stop|evade|ignore. The
+radio between the C2 and the UGVs is simulated (radio:=true, default): jam a
+robot with
+  ros2 topic pub --once /sim/radio_jam std_msgs/String "{data: 'lup1'}"
+and it goes to its safe state. engagement:=capture gives the earlier
+behaviour (the UGV captures and escorts).
+
 With discovery_server:=true a Fast DDS discovery server is started first and
 every process of the launch uses it. Needed on machines where the default
 multicast discovery does not find all the ~50 processes of three robots
@@ -46,7 +58,14 @@ def _launch(context, *args, **kwargs):
     robots = [r for r in g('robots').split(',') if r]
     # A single UGV patrols the whole base; several UGVs keep their sectors.
     patrol_route = 'base' if len(robots) == 1 else ''
-    soldiers = list(load_layout().soldiers) if g('soldiers').lower() == 'true' else []
+    contain = g('engagement') == 'contain'
+    radio = g('radio').lower() == 'true'
+    if g('soldiers').lower() == 'true':
+        soldiers = list(load_layout().soldiers)
+    elif g('qrf').lower() == 'true' and 'qrf1' in load_layout().soldiers:
+        soldiers = ['qrf1']           # only the quick reaction soldier
+    else:
+        soldiers = []
     callsigns = [load_layout().soldiers[s].callsign for s in soldiers]
     actors = ','.join(['intruder1:north_breach'] + [f'{s}:soldier' for s in soldiers])
     # Transport UGVs take captured persons over (not with soldiers, who escort them).
@@ -61,18 +80,22 @@ def _launch(context, *args, **kwargs):
                                     'quality': g('quality'), 'actors': actors}),
         TimerAction(period=3.0, actions=[
             *[include('robot.launch.py', {'robot': r, 'enable_camera': g('enable_camera'),
-                                          'patrol_route': patrol_route, 'lidar_rate': g('lidar_rate')})
+                                          'patrol_route': patrol_route, 'lidar_rate': g('lidar_rate'),
+                                          'radio': 'true' if radio else 'false'})
               for r in robots],
             *[include('robot.launch.py', {'robot': t, 'enable_camera': 'false', 'start_patrol': 'false',
                                           'variant': 'transport', 'lidar_rate': g('lidar_rate')})
               for t in transports],
             include('intruder.launch.py', {'name': 'intruder1', 'spawn': 'north_breach',
                                            'route': g('route'), 'start_delay': g('start_delay'),
-                                           'robots': ','.join(fleet)}),
+                                           'robots': ','.join(fleet), 'engagement': g('engagement'),
+                                           'on_warning': g('on_warning')}),
         ]),
         include('defense.launch.py', {'robots': ','.join(robots), 'transports': ','.join(transports),
                                       'mode': g('mode'),
-                                      'escort_by': 'soldier' if soldiers else 'robot'}),
+                                      'escort_by': 'soldier' if soldiers else 'robot',
+                                      'engagement': g('engagement'),
+                                      'handover_confirm': g('handover_confirm')}),
         Node(package='perimeter_defense_viz', executable='layout_markers', name='layout_markers',
              parameters=[viz_params, {'aerial_variant': g('world_variant'),
                                       'routes': patrol_route or ','.join(robots)}]),
@@ -91,6 +114,11 @@ def _launch(context, *args, **kwargs):
              parameters=[{'use_sim_time': True}],
              condition=IfCondition(g('rviz'))),
     ]
+    if radio:
+        actions.append(Node(package='perimeter_defense_sim', executable='radio_channel', name='radio_channel',
+                            parameters=[{'use_sim_time': True, 'robots': robots}], output='screen'))
+    if not contain:
+        actions.append(LogInfo(msg='engagement:=capture: the UGVs capture and escort (earlier behaviour)'))
     if g('dashboard').lower() == 'true':
         dashboard_args = {'robots': ','.join(fleet), 'routes': patrol_route or ','.join(robots)}
         actions.append(include('dashboard.launch.py', dashboard_args))
@@ -142,9 +170,21 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('route', default_value='west', description='west or east'),
         DeclareLaunchArgument('robots', default_value='lup2',
                               description='comma separated, e.g. lup1,lup2,lup3'),
-        DeclareLaunchArgument('transports', default_value='trn1',
-                              description='transport UGVs escorting captured persons (none = the '
-                                          'interceptor escorts them itself)'),
+        DeclareLaunchArgument('transports', default_value='none',
+                              description='transport UGVs escorting captured persons, capture mode only '
+                                          '(e.g. trn1; none = the interceptor escorts them itself)'),
+        DeclareLaunchArgument('engagement', default_value='contain',
+                              description='contain (P1: block, warn, keep contact, hand over to a soldier) '
+                                          'or capture (earlier behaviour)'),
+        DeclareLaunchArgument('qrf', default_value='true',
+                              description='quick reaction soldier GIR-1 at the detention building'),
+        DeclareLaunchArgument('on_warning', default_value='stop',
+                              description='intruder reaction to a UGV warning: stop, evade or ignore'),
+        DeclareLaunchArgument('handover_confirm', default_value='operator',
+                              description='operator (dashboard ACK or /c2/ack) or auto'),
+        DeclareLaunchArgument('radio', default_value='true',
+                              description='simulated radio C2 <-> UGVs (jamming on /sim/radio_jam, '
+                                          'safe state on board)'),
         DeclareLaunchArgument('soldiers', default_value='false',
                               description='own soldiers on foot (spot reports, escort); '
                                           'default: fully robotic base'),

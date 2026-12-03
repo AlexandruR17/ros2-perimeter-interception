@@ -134,6 +134,7 @@ def _launch_robot(context, *args, **kwargs):
     start_patrol = LaunchConfiguration('start_patrol').perform(context).lower() == 'true'
     zones_file = LaunchConfiguration('zones_file').perform(context)
     patrol_route = LaunchConfiguration('patrol_route').perform(context) or robot
+    radio = LaunchConfiguration('radio').perform(context).lower() == 'true'
 
     desc_pkg = get_package_share_directory('perimeter_defense_description')
     bringup_pkg = get_package_share_directory('perimeter_defense_bringup')
@@ -195,10 +196,20 @@ def _launch_robot(context, *args, **kwargs):
     ]
     actions += _navigation(robot, urdf, nav2_params, amcl_pose, sim_time, composition)
     # Own position broadcast, so the other robots' lidars do not take it for an intruder.
+    # With the simulated radio the fixes go through the radio channel (jamming).
+    transponder_topic = f'/{robot}/radio/transponder' if radio else '/fleet/transponders'
     actions.append(Node(
         package='perimeter_defense', executable='robot_transponder', namespace=robot,
-        parameters=[sim_time, {'robot': robot}], output='screen',
+        parameters=[sim_time, {'robot': robot, 'topic': transponder_topic}], output='screen',
     ))
+    if radio and start_patrol:
+        # Safe state on board when the C2 heartbeat stops arriving.
+        actions.append(Node(
+            package='perimeter_defense', executable='link_monitor', namespace=robot,
+            parameters=[sim_time, {'robot': robot, 'route_name': patrol_route, 'zones_file': zones_file,
+                                   'safe_speed': float(LaunchConfiguration('safe_speed').perform(context))}],
+            output='screen',
+        ))
     if start_patrol:
         actions.append(Node(
             package='perimeter_defense_sim', executable='patrol', namespace=robot,
@@ -226,5 +237,9 @@ def generate_launch_description() -> LaunchDescription:
                                           '"base" is the whole-base loop)'),
         DeclareLaunchArgument('zones_file', default_value='',
                               description='zones.yaml override (default: installed one)'),
+        DeclareLaunchArgument('radio', default_value='false',
+                              description='true: transponder fixes over the simulated radio channel and '
+                                          'on-board link monitor (safe state when the link is lost)'),
+        DeclareLaunchArgument('safe_speed', default_value='0.5', description='m/s in the safe state'),
         OpaqueFunction(function=_launch_robot),
     ])

@@ -25,6 +25,7 @@ setup(
             'iff = perimeter_defense.iff_node:main',
             'interceptor_allocator = perimeter_defense.interceptor_allocator_node:main',
             'robot_transponder = perimeter_defense.robot_transponder_node:main',
+            'link_monitor = perimeter_defense.link_monitor_node:main',
         ],
     },
 )

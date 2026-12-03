@@ -61,6 +61,39 @@ would let him pass).
 
 Robot positions come from the robots' own localization (TF), threats from
 /threats/tracks; no ground truth is used.
+
+Engagement (parameter 'engagement'):
+  capture  the behaviour above: the robot that reaches the person captures him.
+  contain  (default, P1 mission) the robot never captures (core/contain.py).
+           Close to a hostile intruder (approach_distance) it drives to the
+           block point, block_standoff m in front of him on his way to the
+           objective (never closer than min_distance) and, once there (within
+           contact_distance, inside the block_cone_deg cone), WARNs him by
+           loudspeaker (ROBOT_WARNING alert on /fleet/alerts every
+           warn_period s), repositioning when he steps out of the cone. When
+           he complies (stopped, or walking away from the objective, for
+           comply_time s) it keeps CONTACT. In both it asks for a soldier
+           (PERSONNEL_REQUEST every personnel_period s). A soldier within 2 m
+           reports custody ON_SCENE; the robot raises HANDOVER_READY and, once
+           the operator confirms ("HANDOVER <id>" on /c2/ack, or at once with
+           handover_confirm: auto), the track is handed over (neutralized) and
+           the robot goes back to patrol.
+           An engaged track that vanishes is SEARCHed at its last position for
+           search_timeout s (a new track within reacquire_radius is the same
+           intruder); then TRACK_LOST goes to the operator and one robot GUARDs
+           the objective until "CLOSE <id>" on /c2/ack (or lost_guard_timeout).
+           After nav_failures_max aborted Nav2 goals in a row, or when the
+           intruder reaches the objective (OBJECTIVE_THREAT alert), the robot
+           falls back to the guard point for fallback_time s, and another
+           robot takes the engagement over if it can.
+
+Radio link: the robots' transponder fixes (/fleet/transponders) are the link
+monitor (core/contain.LinkMonitor). A robot without fixes for link_lost s is
+in SAFE state (it drives itself slowly to the nearest patrol point, see
+link_monitor_node): no goals are sent to it, its last reported pose is kept,
+it is left out of the allocation and LINK_LOST is raised; it
+is back once fixes came for link_restore s. /fleet/heartbeat (2 Hz) is the
+link seen from the robots.
 """
 
 from __future__ import annotations
@@ -79,27 +112,33 @@ from rcl_interfaces.msg import SetParametersResult
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Bool, ColorRGBA, String, UInt32
+from std_msgs.msg import Bool, ColorRGBA, Header, String, UInt32
 from tf2_ros import Buffer, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense.core import roles
+from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor, SearchMemory,
+                                            block_point, heading_point, in_block_position, keep_distance)
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec
-from perimeter_defense_msgs.msg import (Custody, PredictedPathArray, RoleAssignment, Track,
-                                        TrackArray)
+from perimeter_defense_msgs.msg import (Alert, Custody, PredictedPathArray, RoleAssignment, Track,
+                                        TrackArray, Transponder)
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
 THREAT_STATES = (Track.STATE_ALERT, Track.STATE_TRACKED, Track.STATE_LOST)
 MODES = ('predictive', 'naive')
+ENGAGEMENTS = ('contain', 'capture')
 ROLE_NAMES = {RoleAssignment.PATROL: 'PATROL', RoleAssignment.INTERCEPT: 'INTERCEPT',
               RoleAssignment.GUARD: 'GUARD', RoleAssignment.FLANK: 'FLANK',
               RoleAssignment.INVESTIGATE: 'INVESTIGATE', RoleAssignment.SEARCH: 'SEARCH',
               RoleAssignment.BLOCK: 'BLOCK', RoleAssignment.FOLLOW: 'FOLLOW',
-              RoleAssignment.HOLD: 'HOLD', RoleAssignment.ESCORT: 'ESCORT'}
+              RoleAssignment.HOLD: 'HOLD', RoleAssignment.ESCORT: 'ESCORT',
+              RoleAssignment.WARN: 'WARN', RoleAssignment.CONTACT: 'CONTACT',
+              RoleAssignment.SAFE: 'SAFE'}
+SEARCHING = 'SEARCH'      # task of a robot looking for a vanished track (contain mode)
 
 
 @dataclass
@@ -124,6 +163,15 @@ class RobotState:
     eta: float = 0.0                 # s to the current goal
     vel: Tuple[float, float] = (0.0, 0.0)   # m/s, from successive poses
     pose_time: float = 0.0
+    # contain mode (P1)
+    nav_failures: int = 0            # aborted Nav2 goals in a row
+    fallback_until: float = -1e9     # guards instead of engaging until then
+    last_warn: float = -1e9
+    last_request: float = -1e9
+    first_request: float = 0.0
+    search_id: int = 0               # vanished track this robot is searching for
+    link: Optional[LinkMonitor] = None
+    safe: bool = False               # radio link lost
 
 
 class InterceptorAllocatorNode(Node):
@@ -167,6 +215,29 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('role_switch_abs', 1.0)      # s, hysteresis of the role assignment
         self.declare_parameter('role_switch_rel', 0.15)
         self.declare_parameter('infeasible_penalty', 30.0)  # s added when a robot cannot intercept
+        # contain mode (P1 mission)
+        self.declare_parameter('engagement', 'contain')     # contain (never captures) or capture
+        self.declare_parameter('approach_distance', 6.0)    # m, closer: drive to the block point
+        self.declare_parameter('contact_distance', 3.0)     # m, in front of him within this: in contact
+        self.declare_parameter('min_distance', 1.5)         # m, never closer to the intruder
+        self.declare_parameter('block_standoff', 2.0)       # m in front of him on his way to the objective
+        self.declare_parameter('block_cone_deg', 45.0)      # half angle of the blocking cone
+        self.declare_parameter('stop_speed', 0.3)           # m/s, slower: he stopped
+        self.declare_parameter('away_speed', 0.2)           # m/s away from the objective: he turned back
+        self.declare_parameter('comply_time', 2.0)          # s of compliance before CONTACT
+        self.declare_parameter('warn_period', 2.0)          # s between loudspeaker warnings
+        self.declare_parameter('personnel_period', 5.0)     # s between personnel requests
+        self.declare_parameter('personnel_timeout', 120.0)  # s without a soldier on scene: CRITICAL
+        self.declare_parameter('handover_confirm', 'operator')  # operator (/c2/ack) or auto
+        self.declare_parameter('search_timeout', 20.0)      # s searching a vanished track
+        self.declare_parameter('reacquire_radius', 3.0)     # m, new track this close is the same intruder
+        self.declare_parameter('lost_guard_timeout', 300.0)  # s guarding after TRACK_LOST without CLOSE
+        self.declare_parameter('nav_failures_max', 2)       # aborted goals in a row before the fallback
+        self.declare_parameter('fallback_time', 10.0)       # s guarding after the fallback
+        self.declare_parameter('objective_alert_distance', 2.0)  # m, intruder this close: OBJECTIVE_THREAT
+        self.declare_parameter('link_lost', 3.0)            # s without fixes: link lost
+        self.declare_parameter('link_restore', 5.0)         # s of fixes: link back
+        self.declare_parameter('heartbeat_period', 0.5)     # s, /fleet/heartbeat
 
         self.frame: str = self.get_parameter('global_frame').value
         self.neutralize_d = float(self.get_parameter('neutralize_distance').value)
@@ -207,6 +278,31 @@ class InterceptorAllocatorNode(Node):
         self.origins: Dict[int, XY] = {}      # first position of each track (where it came in)
         self.aliases: Dict[int, int] = {}     # alert id -> lidar track a robot took over for it
         self.mode = self.check_mode(self.get_parameter('mode').value)
+        gp = lambda n: self.get_parameter(n).value      # noqa: E731
+        self.engagement: str = str(gp('engagement')).strip().lower()
+        if self.engagement not in ENGAGEMENTS:
+            raise ValueError(f'engagement must be one of {ENGAGEMENTS}, not "{self.engagement}"')
+        self.approach_d = float(gp('approach_distance'))
+        self.contact_d = float(gp('contact_distance'))
+        self.min_d = float(gp('min_distance'))
+        self.block_standoff = float(gp('block_standoff'))
+        self.cone = float(gp('block_cone_deg'))
+        self.warn_period = float(gp('warn_period'))
+        self.personnel_period = float(gp('personnel_period'))
+        self.personnel_timeout = float(gp('personnel_timeout'))
+        self.auto_handover = str(gp('handover_confirm')).strip().lower() == 'auto'
+        self.lost_guard_timeout = float(gp('lost_guard_timeout'))
+        self.nav_failures_max = int(gp('nav_failures_max'))
+        self.fallback_time = float(gp('fallback_time'))
+        self.objective_alert_d = float(gp('objective_alert_distance'))
+        self.compliance = ComplianceWatch(ComplianceParams(float(gp('stop_speed')), float(gp('away_speed')),
+                                                           float(gp('comply_time'))))
+        self.memory = SearchMemory(float(gp('search_timeout')), float(gp('reacquire_radius')))
+        self.lost_guard: Dict[int, Tuple[XY, float]] = {}   # lost track -> (last position, since)
+        self.handover_asked: Dict[int, float] = {}          # track -> time HANDOVER_READY was raised
+        self.handover_ok: set = set()                       # tracks the operator confirmed
+        self.objective_alerted: set = set()
+        self.alert_seq = 0
         self.grid: Optional[GeodesicGrid] = None
         self.fields: Dict[str, np.ndarray] = {}           # driving distances from each robot
         self.paths: Dict[int, Tuple[float, List[XY]]] = {}
@@ -220,7 +316,8 @@ class InterceptorAllocatorNode(Node):
                 name=r,
                 client=ActionClient(self, NavigateToPose, f'/{r}/navigate_to_pose'),
                 patrol_pub=self.create_publisher(Bool, f'/{r}/patrol_enable', 10),
-                speed_pub=self.create_publisher(SpeedLimit, f'/{r}/speed_limit', 10))
+                speed_pub=self.create_publisher(SpeedLimit, f'/{r}/speed_limit', 10),
+                link=LinkMonitor(float(gp('link_lost')), float(gp('link_restore'))))
         self.transports: Dict[str, RobotState] = {}
         layout_routes = layout.patrol_routes
         for t in [t for t in self.get_parameter('transports').value if t]:
@@ -251,10 +348,15 @@ class InterceptorAllocatorNode(Node):
         self.create_subscription(String, '/c2/mode', lambda m: self.set_mode(m.data, 'C2'), 10)
         self.mode_pub = self.create_publisher(String, '/fleet/mode', latched)
         self.marker_pub = self.create_publisher(MarkerArray, '/fleet/intercept_markers', 10)
+        self.alert_pub = self.create_publisher(Alert, '/fleet/alerts', 10)
+        self.heartbeat_pub = self.create_publisher(Header, '/fleet/heartbeat', 10)
+        self.create_subscription(Transponder, '/fleet/transponders', self.on_transponder, 50)
+        self.create_subscription(String, '/c2/ack', self.on_ack, 10)
+        self.create_timer(float(gp('heartbeat_period')), self.heartbeat)
         self.add_on_set_parameters_callback(self.on_parameters)
         self.create_timer(float(self.get_parameter('period').value), self.tick)
         self.mode_pub.publish(String(data=self.mode))
-        self.get_logger().info(f'mode: {self.mode}')
+        self.get_logger().info(f'mode: {self.mode}, engagement: {self.engagement}')
 
     # -- mode ---------------------------------------------------------------
     @staticmethod
@@ -322,6 +424,44 @@ class InterceptorAllocatorNode(Node):
     def on_custody(self, msg: Custody) -> None:
         self.custody[int(msg.track_id)] = int(msg.state)
 
+    def on_transponder(self, msg: Transponder) -> None:
+        for r in self.robots.values():
+            if msg.id == callsign(r.name):
+                r.link.on_fix(self.now_s())
+
+    def heartbeat(self) -> None:
+        h = Header(frame_id='c2')
+        h.stamp = self.get_clock().now().to_msg()
+        self.heartbeat_pub.publish(h)
+
+    def on_ack(self, msg: String) -> None:
+        """Operator decisions from the C2: 'HANDOVER <track>' confirms the hand-over
+        to the soldier on scene, 'CLOSE <track>' closes a lost track (the guard
+        goes back to patrol)."""
+        words = msg.data.strip().upper().split()
+        if len(words) != 2 or not words[1].lstrip('T').isdigit():
+            self.get_logger().warn(f'/c2/ack: "{msg.data}" not understood (HANDOVER <id> or CLOSE <id>)')
+            return
+        verb, tid = words[0], int(words[1].lstrip('T'))
+        if verb == 'HANDOVER':
+            self.handover_ok.add(tid)
+            self.get_logger().warn(f'operator confirmed the hand-over of T{tid}')
+        elif verb == 'CLOSE':
+            self.lost_guard.pop(tid, None)
+            self.memory.entries.pop(tid, None)
+            self.get_logger().warn(f'operator closed lost track T{tid}')
+
+    def raise_alert(self, kind: int, severity: int, r: Optional[RobotState], t: Optional[Track],
+                    pos: Optional[XY], text: str, track_id: int = 0) -> None:
+        self.alert_seq += 1
+        a = Alert(id=self.alert_seq, type=kind, severity=severity,
+                  source=f'ugv/{callsign(r.name)}' if r is not None else 'allocator',
+                  track_id=int(t.id) if t is not None else track_id, text=text)
+        a.header.stamp, a.header.frame_id = self.get_clock().now().to_msg(), self.frame
+        if pos is not None:
+            a.position.x, a.position.y = pos
+        self.alert_pub.publish(a)
+
     def inside(self, x: float, y: float) -> bool:
         m = self.inside_margin
         return (self.fence_min[0] - m <= x <= self.fence_max[0] + m
@@ -345,7 +485,10 @@ class InterceptorAllocatorNode(Node):
 
     # -- main loop ----------------------------------------------------------
     def tick(self) -> None:
+        self.update_links()
         for r in self.fleet():
+            if r.safe:
+                continue        # no radio: its last reported pose is kept
             pose = lookup_pose2d(self.tf_buffer, self.frame, f'{r.name}/base_link')
             now = self.now_s()
             if pose and r.pose and now > r.pose_time:
@@ -360,8 +503,16 @@ class InterceptorAllocatorNode(Node):
         threats = self.threats()
         now = self.now_s()
 
+        contain = self.engagement == 'contain'
+        if contain:
+            self.check_objective(threats)
+            self.reacquire(threats)
         for r in self.robots.values():
-            if r.role == RoleAssignment.HOLD:
+            if r.safe:
+                continue
+            if r.search_id:
+                self.step_search(r, now)
+            elif r.role == RoleAssignment.HOLD:
                 self.check_hold(r, now)
             elif r.role == RoleAssignment.ESCORT:
                 self.check_escort(r, now)
@@ -369,7 +520,14 @@ class InterceptorAllocatorNode(Node):
             # unless the track only changed id (an alert took over the lidar track).
             elif r.track_id and r.track_id not in {t.id for t in threats}:
                 if not self.relink(r, threats):
-                    self.release(r)
+                    # Vanished (deleted by the tracker), not just turned friendly or left the base.
+                    if contain and r.task == roles.ENGAGE and r.target_xy is not None \
+                            and r.track_id not in self.tracks and self.custody.get(r.track_id) is None:
+                        self.start_search(r, now)
+                    else:
+                        self.release(r)
+        if contain:
+            self.expire_searches(now)
 
         self.assign_roles(threats)
         for tr in self.transports.values():
@@ -380,6 +538,190 @@ class InterceptorAllocatorNode(Node):
 
     def fleet(self) -> List[RobotState]:
         return list(self.robots.values()) + list(self.transports.values())
+
+    # -- contain mode (P1) ------------------------------------------------------
+    def update_links(self) -> None:
+        now = self.now_s()
+        for r in self.robots.values():
+            lost = r.link.update(now)
+            if lost and not r.safe:
+                r.safe = True
+                self.cancel_goal(r)
+                r.role, r.task, r.track_id, r.ref_id, r.search_id = RoleAssignment.SAFE, '', 0, 0, 0
+                r.target_xy, r.intercept = None, None
+                self.get_logger().error(f'{r.name}: radio link LOST, robot in safe state')
+                self.raise_alert(Alert.TYPE_LINK_LOST, Alert.SEVERITY_CRITICAL, r, None,
+                                 r.pose[:2] if r.pose else None,
+                                 f'{callsign(r.name)}: radio link lost, safe state (slow, nearest patrol point)')
+            elif not lost and r.safe:
+                r.safe = False
+                self.get_logger().warn(f'{r.name}: radio link restored')
+                self.raise_alert(Alert.TYPE_LINK_LOST, Alert.SEVERITY_INFO, r, None,
+                                 r.pose[:2] if r.pose else None, f'{callsign(r.name)}: radio link restored')
+                self.release(r)
+
+    def contain_path(self, t: Track) -> List[XY]:
+        """The intruder's way to the objective (driving distances around buildings)."""
+        p = (t.position.x, t.position.y)
+        if self.grid is not None and self.objective_tree is not None:
+            path = self.grid.path_to_goal(self.objective_tree, p)
+            if len(path) >= 2:
+                return [p] + list(path[1:])
+        return [p, self.objective]
+
+    def contain(self, r: RobotState, t: Track) -> bool:
+        """Contain mode next to a confirmed intruder: block, warn, keep contact,
+        hand over. Returns False while the robot is still approaching from afar."""
+        me, him = r.pose[:2], (t.position.x, t.position.y)
+        d = math.dist(me, him)
+        in_contact = r.role in (RoleAssignment.WARN, RoleAssignment.CONTACT)
+        if d > self.approach_d and not (in_contact and d <= self.contact_d + 1.5):
+            return False
+        now = self.now_s()
+        path = self.contain_path(t)
+        ahead = heading_point(path, self.contact_d)
+        goal = self.clamp_inside(*keep_distance(block_point(path, self.block_standoff, self.min_d),
+                                                him, self.min_d))
+        positioned = in_block_position(me, him, ahead, self.contact_d, self.cone)
+        complied = self.compliance.update(t.id, now, him, (t.velocity.x, t.velocity.y), self.objective)
+        facing = math.atan2(him[1] - goal[1], him[0] - goal[0])
+        r.eta = self.driving_distance(r, goal) / self.planning_speed
+        if not (positioned or in_contact):
+            self.set_role(r, RoleAssignment.INTERCEPT, t.id)
+            self.send_goal(r, goal, facing)
+            return True
+        self.set_role(r, RoleAssignment.CONTACT if complied else RoleAssignment.WARN, t.id)
+        if d < self.min_d:
+            # Too close: back off on the same bearing.
+            back = self.clamp_inside(*keep_distance(me, him, self.min_d + 0.3))
+            self.send_goal(r, back, math.atan2(him[1] - back[1], him[0] - back[0]))
+        elif not positioned:
+            self.send_goal(r, goal, facing)         # he stepped out of the cone: reposition
+        else:
+            self.cancel_goal(r)                     # in front of him: stay
+            r.eta = 0.0
+        if r.role == RoleAssignment.WARN and now - r.last_warn >= self.warn_period:
+            r.last_warn = now
+            self.raise_alert(Alert.TYPE_ROBOT_WARNING, Alert.SEVERITY_WARNING, r, t, him,
+                             f'{callsign(r.name)}: STOP! Restricted military area. Stay where you are.')
+        self.request_personnel(r, t, now)
+        self.check_handover(r, t, now)
+        return True
+
+    def request_personnel(self, r: RobotState, t: Track, now: float) -> None:
+        if self.custody.get(t.id) in (Custody.ON_SCENE, Custody.ESCORTING, Custody.DETAINED):
+            return
+        if now - r.last_request < self.personnel_period:
+            return
+        if r.last_request < 0.0 or now - r.last_request > 4.0 * self.personnel_period:
+            r.first_request = now                   # a new request
+        r.last_request = now
+        late = now - r.first_request > self.personnel_timeout
+        state = 'stopped, contact kept' if r.role == RoleAssignment.CONTACT else 'warned, not complying'
+        self.raise_alert(Alert.TYPE_PERSONNEL_REQUEST,
+                         Alert.SEVERITY_CRITICAL if late else Alert.SEVERITY_WARNING, r, t,
+                         (t.position.x, t.position.y),
+                         f'{callsign(r.name)}: personnel needed for T{t.id} ({state})'
+                         + (f', nobody on scene after {now - r.first_request:.0f} s' if late else ''))
+
+    def check_handover(self, r: RobotState, t: Track, now: float) -> None:
+        """Soldier on scene: ask the operator, hand over once confirmed."""
+        if self.custody.get(t.id) != Custody.ON_SCENE:
+            return
+        if t.id not in self.handover_asked or now - self.handover_asked[t.id] > 10.0:
+            self.handover_asked[t.id] = now
+            self.raise_alert(Alert.TYPE_HANDOVER_READY, Alert.SEVERITY_WARNING, r, t,
+                             (t.position.x, t.position.y),
+                             f'T{t.id}: soldier on scene next to {callsign(r.name)}, confirm the hand-over')
+        if self.auto_handover or t.id in self.handover_ok:
+            self.neutralize_pub.publish(UInt32(data=int(t.id)))
+            self.get_logger().warn(f'{r.name}: T{t.id} handed over to the soldier on scene')
+            self.handover_ok.discard(t.id)
+            self.handover_asked.pop(t.id, None)
+            self.compliance.forget(t.id)
+            self.release(r)
+
+    def check_objective(self, threats: List[Track]) -> None:
+        """An intruder at the objective: CRITICAL alert, the engaged robots fall back."""
+        for t in threats:
+            if t.state != Track.STATE_TRACKED or t.id in self.objective_alerted:
+                continue
+            if math.dist((t.position.x, t.position.y), self.objective) <= self.objective_alert_d:
+                self.objective_alerted.add(t.id)
+                self.raise_alert(Alert.TYPE_OBJECTIVE_THREAT, Alert.SEVERITY_CRITICAL, None, t,
+                                 (t.position.x, t.position.y), f'T{t.id} reached the objective')
+                for r in self.robots.values():
+                    if r.track_id == t.id and r.task == roles.ENGAGE:
+                        self.fall_back(r, 'intruder at the objective')
+
+    def fall_back(self, r: RobotState, why: str) -> None:
+        r.fallback_until, r.nav_failures, r.goal = self.now_s() + self.fallback_time, 0, None
+        self.get_logger().warn(f'{r.name}: fallback to the guard point ({why})')
+
+    def start_search(self, r: RobotState, now: float) -> None:
+        self.memory.remember(r.track_id, r.target_xy, now)
+        r.search_id, r.track_id, r.task, r.goal = r.track_id, 0, SEARCHING, None
+        self.set_role(r, RoleAssignment.SEARCH, r.search_id)
+        self.raise_alert(Alert.TYPE_TRACK_LOST, Alert.SEVERITY_WARNING, r, None, r.target_xy,
+                         f'T{r.search_id} lost by {callsign(r.name)}, searching the last position',
+                         track_id=r.search_id)
+
+    def step_search(self, r: RobotState, now: float) -> None:
+        """Drive to the last known position (a little towards the objective)."""
+        entry = self.memory.entries.get(r.search_id)
+        if entry is None:
+            r.search_id = 0
+            return
+        dx, dy = self.objective[0] - entry.position[0], self.objective[1] - entry.position[1]
+        n = math.hypot(dx, dy) or 1.0
+        lead = min(n, self.assumed_speed * self.search_lead)
+        goal = self.clamp_inside(entry.position[0] + dx / n * lead, entry.position[1] + dy / n * lead)
+        r.eta = self.driving_distance(r, goal) / self.planning_speed if r.pose else 0.0
+        if r.pose:
+            self.send_goal(r, goal, math.atan2(goal[1] - r.pose[1], goal[0] - r.pose[0]))
+
+    def reacquire(self, threats: List[Track]) -> None:
+        """A new track next to where a searched one vanished is the same intruder."""
+        if not self.memory.entries:
+            return
+        taken = {r.track_id for r in self.robots.values() if r.track_id}
+        for t in threats:
+            if t.id in taken or t.state == Track.STATE_ALERT or \
+                    any(self.near_own_robot(t, o) for o in self.robots.values()):
+                continue
+            old = self.memory.reacquire((t.position.x, t.position.y))
+            if old is None:
+                continue
+            for r in self.robots.values():
+                if r.search_id == old:
+                    r.search_id, r.task, r.track_id, r.goal = 0, roles.ENGAGE, t.id, None
+                    self.get_logger().warn(f'{r.name}: T{old} reacquired as T{t.id}')
+            self.raise_alert(Alert.TYPE_TRACK_LOST, Alert.SEVERITY_INFO, None, t,
+                             (t.position.x, t.position.y), f'T{old} reacquired as T{t.id}')
+
+    def expire_searches(self, now: float) -> None:
+        for e in self.memory.expired(now):
+            self.lost_guard[e.track_id] = (e.position, now)
+            self.raise_alert(Alert.TYPE_TRACK_LOST, Alert.SEVERITY_CRITICAL, None, None, e.position,
+                             f'T{e.track_id}: search over ({self.memory.timeout:.0f} s), intruder not found; '
+                             'objective guarded until the operator closes the alert', track_id=e.track_id)
+            for r in self.robots.values():
+                if r.search_id == e.track_id:
+                    r.search_id = 0
+                    self.release(r)
+        for tid, (_, since) in list(self.lost_guard.items()):
+            if now - since > self.lost_guard_timeout:
+                del self.lost_guard[tid]
+
+    def lost_guard_goal(self) -> Optional[Tuple[int, XY, XY]]:
+        """(track, guard point, last position) of the most recent lost track (being
+        searched, or given up and not closed by the operator yet), if any."""
+        lost = dict(self.lost_guard)
+        lost.update({e.track_id: (e.position, e.time) for e in self.memory.entries.values()})
+        if not lost:
+            return None
+        tid, (pos, _) = max(lost.items(), key=lambda kv: kv[1][1])
+        return tid, self.guard_point_xy(pos), pos
 
     # -- transport (M4) -------------------------------------------------------
     def dispatch_transport(self, r: RobotState, now: float) -> bool:
@@ -447,7 +789,8 @@ class InterceptorAllocatorNode(Node):
     def assign_roles(self, threats: List[Track]) -> None:
         """Give every available robot a role and drive it accordingly."""
         free = [r for r in self.robots.values()
-                if r.pose and r.role not in (RoleAssignment.HOLD, RoleAssignment.ESCORT)]
+                if r.pose and not r.safe and not r.search_id
+                and r.role not in (RoleAssignment.HOLD, RoleAssignment.ESCORT)]
         engaged = {r.track_id for r in free if r.task == roles.ENGAGE and r.track_id}
         # An alert whose intruder a robot already took over on the lidar is the same person.
         targets = [t for t in threats if (self.engageable(t) or t.id in engaged)
@@ -471,8 +814,25 @@ class InterceptorAllocatorNode(Node):
                               self.mode, previous, self.role_params)
 
         busy = set(engaged)
+        lost = self.lost_guard_goal() if not targets else None
+        lost_guard = None
+        if lost is not None and free:
+            # Nobody to engage, a track was lost: the nearest robot (or the one already there) guards.
+            lost_guard = min(free, key=lambda o: (o.task != roles.GUARD,
+                                                  self.driving_distance(o, lost[1])))
         for r in free:
             task, tid = plan.get(r.name, ('', 0))
+            if r is lost_guard:
+                if r.task != roles.GUARD:
+                    r.patrol_pub.publish(Bool(data=False))
+                    self.get_logger().warn(f'{r.name}: GUARD the objective, T{lost[0]} lost')
+                    r.goal = None
+                r.task, r.track_id, r.ref_id, r.target_xy = roles.GUARD, 0, lost[0], None
+                self.set_role(r, RoleAssignment.GUARD, lost[0])
+                g, last = lost[1], lost[2]
+                r.eta = self.driving_distance(r, g) / self.planning_speed
+                self.send_goal(r, g, math.atan2(last[1] - g[1], last[0] - g[0]))
+                continue
             if not task:
                 if r.task:
                     self.release(r)
@@ -492,6 +852,8 @@ class InterceptorAllocatorNode(Node):
                 busy.discard(r.track_id)
                 r.track_id, r.ref_id, r.target_xy = 0, tid or lead.id, None
         for r in free:
+            if r is lost_guard:
+                continue
             if r.task == roles.ENGAGE:
                 self.engage(r, busy)
             elif r.task == roles.GUARD:
@@ -511,6 +873,8 @@ class InterceptorAllocatorNode(Node):
 
     def engage_time(self, r: RobotState, t: Track) -> float:
         """Estimated time for a robot to intercept a threat, for the role assignment."""
+        if self.now_s() < r.fallback_until:
+            return 3.0 * self.role_params.infeasible_penalty    # fell back: let another robot engage
         res = self.plan_intercept(r, t) if self.mode == 'predictive' else None
         if res is not None:
             return res.eta + (0.0 if res.feasible else self.role_params.infeasible_penalty)
@@ -518,9 +882,12 @@ class InterceptorAllocatorNode(Node):
 
     def guard_point(self, t: Track) -> XY:
         """On the shortest path from the threat to the objective, guard_distance before the objective."""
+        return self.guard_point_xy((t.position.x, t.position.y))
+
+    def guard_point_xy(self, p: XY) -> XY:
         if self.grid is None or self.objective_tree is None:
             return self.clamp_inside(*self.objective)
-        path = self.grid.path_to_goal(self.objective_tree, (t.position.x, t.position.y))
+        path = self.grid.path_to_goal(self.objective_tree, p)
         if len(path) < 2:
             return self.clamp_inside(*self.objective)
         length = sum(math.dist(a, b) for a, b in zip(path, path[1:]))
@@ -536,7 +903,16 @@ class InterceptorAllocatorNode(Node):
             if t.id != alert_id:
                 self.aliases[alert_id] = t.id
         r.target_xy = (t.position.x, t.position.y)
-        if self.try_neutralize(r, t):
+        if self.engagement == 'contain':
+            if self.now_s() < r.fallback_until:
+                self.set_role(r, RoleAssignment.GUARD, t.id)
+                him = (t.position.x, t.position.y)
+                self.hold_position(r, self.clamp_inside(*keep_distance(self.guard_point(t), him, self.min_d)), t)
+                return
+            if t.state == Track.STATE_TRACKED and t.classification == Track.CLASS_HOSTILE \
+                    and self.contain(r, t):
+                return
+        elif self.try_neutralize(r, t):
             return
         if t.state == Track.STATE_ALERT:
             role = RoleAssignment.INVESTIGATE
@@ -577,8 +953,9 @@ class InterceptorAllocatorNode(Node):
         self.send_goal(r, goal, math.atan2(t.position.y - goal[1], t.position.x - goal[0]))
 
     def capture_if_close(self, r: RobotState, t: Track) -> bool:
-        """A guard or flanker captures a hostile person who comes within reach."""
-        if t.classification != Track.CLASS_HOSTILE:
+        """A guard or flanker captures a hostile person who comes within reach
+        (capture engagement only: in contain mode nobody captures)."""
+        if self.engagement != 'capture' or t.classification != Track.CLASS_HOSTILE:
             return False
         r.track_id = t.id
         if self.try_neutralize(r, t):
@@ -662,7 +1039,8 @@ class InterceptorAllocatorNode(Node):
 
     def drive_to_intercept(self, r: RobotState, t: Track) -> None:
         """Predictive mode: go where the target will be when the robot gets there."""
-        if math.hypot(r.pose[0] - t.position.x, r.pose[1] - t.position.y) < self.direct_d:
+        if self.engagement == 'capture' and \
+                math.hypot(r.pose[0] - t.position.x, r.pose[1] - t.position.y) < self.direct_d:
             self.drive_to_track(r, t)
             return
         self.go_intercept(r, t)
@@ -710,10 +1088,12 @@ class InterceptorAllocatorNode(Node):
         """Naive mode (and alerts, and the last metres): go to the last measured position."""
         tx, ty = t.position.x, t.position.y
         dist = math.hypot(r.pose[0] - tx, r.pose[1] - ty)
-        # Stop short of the person, who is an obstacle in the costmap.
-        if dist > self.standoff:
-            gx = tx + (r.pose[0] - tx) / dist * self.standoff
-            gy = ty + (r.pose[1] - ty) / dist * self.standoff
+        # Stop short of the person, who is an obstacle in the costmap
+        # (in contain mode never closer than min_distance).
+        standoff = self.standoff if self.engagement == 'capture' else self.min_d
+        if dist > standoff:
+            gx = tx + (r.pose[0] - tx) / dist * standoff
+            gy = ty + (r.pose[1] - ty) / dist * standoff
         else:
             gx, gy = tx, ty
         gx, gy = self.clamp_inside(gx, gy)
@@ -727,7 +1107,7 @@ class InterceptorAllocatorNode(Node):
             moved = math.hypot(goal[0] - r.goal[0], goal[1] - r.goal[1])
             if moved <= self.resend_d and now - r.goal_time < self.resend_t:
                 return
-        if not r.client.server_is_ready():
+        if r.safe or not r.client.server_is_ready():
             return
         # Lift the patrol speed cap (0 means no limit) or set the escort pace.
         r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=float(speed)))
@@ -740,7 +1120,27 @@ class InterceptorAllocatorNode(Node):
         msg.pose.pose.orientation.w = math.cos(yaw / 2.0)
         r.goal, r.goal_time = goal, now
         future = r.client.send_goal_async(msg)
-        future.add_done_callback(lambda f, rr=r: setattr(rr, 'goal_handle', f.result()))
+        future.add_done_callback(lambda f, rr=r: self.on_goal_response(rr, f.result()))
+
+    def on_goal_response(self, r: RobotState, handle) -> None:
+        r.goal_handle = handle
+        if handle is not None and handle.accepted:
+            handle.get_result_async().add_done_callback(
+                lambda f, rr=r, h=handle: self.on_goal_result(rr, h, f.result()))
+
+    def on_goal_result(self, r: RobotState, handle, result) -> None:
+        """Counts aborted goals in a row (a goal replaced by a newer one is canceled,
+        not aborted); after nav_failures_max the engaged robot falls back."""
+        status = getattr(result, 'status', GoalStatus.STATUS_UNKNOWN)
+        if status == GoalStatus.STATUS_SUCCEEDED:
+            r.nav_failures = 0
+        elif status == GoalStatus.STATUS_ABORTED and handle is r.goal_handle:
+            r.nav_failures += 1
+            r.goal = None           # send it again (or the fallback goal)
+            self.get_logger().warn(f'{r.name}: Nav2 goal aborted ({r.nav_failures} in a row)')
+            if self.engagement == 'contain' and r.task == roles.ENGAGE and \
+                    r.nav_failures >= self.nav_failures_max:
+                self.fall_back(r, f'{r.nav_failures} Nav2 failures')
 
     def check_hold(self, r: RobotState, now: float) -> None:
         """Secure the captured person, then escort him (or wait for a soldier)."""
@@ -822,7 +1222,8 @@ class InterceptorAllocatorNode(Node):
     def release(self, r: RobotState) -> None:
         self.cancel_goal(r)
         r.role, r.track_id, r.escort_phase, r.target_xy = RoleAssignment.PATROL, 0, '', None
-        r.task, r.ref_id, r.eta = '', 0, 0.0
+        r.task, r.ref_id, r.eta, r.search_id = '', 0, 0.0, 0
+        r.last_request, r.nav_failures = -1e9, 0
         r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=0.0))
         r.patrol_pub.publish(Bool(data=True))
         self.get_logger().info(f'{r.name}: back to PATROL')

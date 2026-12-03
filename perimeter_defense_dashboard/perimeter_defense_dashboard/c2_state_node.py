@@ -98,6 +98,9 @@ class C2StateNode(Node):
         self.create_subscription(Alert, '/perimeter/fence_alert', lambda m: self.on_alert(m, 'FENCE'), 10)
         self.create_subscription(Alert, '/perimeter/spot_reports', lambda m: self.on_alert(m, 'SPOT'), 10)
         self.create_subscription(Alert, '/perimeter/alerts', lambda m: self.on_alert(m, 'IFF'), 10)
+        # P1 mission: warnings, personnel requests, hand-over, lost track, link (allocator).
+        self.create_subscription(Alert, '/fleet/alerts', self.on_fleet_alert, 20)
+        self.fleet_logged: Dict[Tuple[int, str, int, int], float] = {}
         self.pub = self.create_publisher(String, '/c2/state', 10)
         self.create_timer(1.0 / float(g('rate')), self.tick)
 
@@ -138,6 +141,46 @@ class C2StateNode(Node):
         else:
             text = msg.text
         self.log.add(self.now_s(), kind, severity, text, pos, int(msg.track_id))
+
+    # Repeated alerts of the allocator are logged at most this often (s), by type.
+    FLEET_THROTTLE = {Alert.TYPE_ROBOT_WARNING: 20.0, Alert.TYPE_PERSONNEL_REQUEST: 30.0,
+                      Alert.TYPE_HANDOVER_READY: 120.0}
+
+    def on_fleet_alert(self, msg: Alert) -> None:
+        """Alerts of the allocator (contain mode). The kind tells the dashboard what
+        an ACK means: HANDOVER confirms the hand-over, LOST closes a lost track."""
+        now, tid, who = self.now_s(), int(msg.track_id), msg.source.split('/')[-1]
+        key = (int(msg.type), who, tid, int(msg.severity))
+        if now - self.fleet_logged.get(key, -1e9) < self.FLEET_THROTTLE.get(int(msg.type), 0.0):
+            return
+        self.fleet_logged[key] = now
+        pos = (msg.position.x, msg.position.y)
+        severity = {0: 'INFO', 1: 'WARNING', 2: 'CRITICAL'}.get(int(msg.severity), 'INFO')
+        kind = 'UGV'
+        if msg.type == Alert.TYPE_ROBOT_WARNING:
+            text, severity = f'{who}: avertizare prin difuzor către T{tid} (blocare în fața lui)', 'INFO'
+        elif msg.type == Alert.TYPE_PERSONNEL_REQUEST:
+            late = msg.severity == Alert.SEVERITY_CRITICAL
+            text = f'{who}: solicită personal pentru T{tid}' + (
+                ' (nimeni la fața locului de peste 2 min)' if late else '')
+        elif msg.type == Alert.TYPE_HANDOVER_READY:
+            kind, text = 'HANDOVER', f'T{tid}: soldat la fața locului lângă {who}; ACK = confirm predarea'
+        elif msg.type == Alert.TYPE_TRACK_LOST:
+            if msg.severity == Alert.SEVERITY_CRITICAL:
+                kind = 'LOST'
+                text = f'T{tid}: căutare încheiată fără rezultat; obiectivul rămâne păzit. ACK = închide alerta'
+            elif msg.severity == Alert.SEVERITY_INFO:
+                text = msg.text.replace('reacquired as', 'redobândit ca')
+            else:
+                text = f'T{tid}: pierdut de {who}, căutare la ultima poziție'
+        elif msg.type == Alert.TYPE_LINK_LOST:
+            text = (f'{who}: legătură radio restabilită' if msg.severity == Alert.SEVERITY_INFO
+                    else f'{who}: legătură radio pierdută, stare sigură (viteză redusă, punct de patrulare)')
+        elif msg.type == Alert.TYPE_OBJECTIVE_THREAT:
+            text = f'T{tid}: a ajuns la depozitul de muniție'
+        else:
+            text = msg.text
+        self.log.add(now, kind, severity, text, pos, tid)
 
     # -- output ---------------------------------------------------------------
     def robot_state(self, r: str, now: float, dt: float) -> Optional[dict]:

@@ -22,7 +22,7 @@ from rclpy.node import Node
 from visualization_msgs.msg import Marker, MarkerArray
 
 from perimeter_defense_msgs.msg import Alert, Custody, RoleAssignment, TrackArray, Transponder
-from perimeter_defense_viz.board import (CLASS_NAMES, DETAINED, ESCORTING, HOSTILE, ROLE_NAMES,
+from perimeter_defense_viz.board import (CLASS_NAMES, DETAINED, ESCORTING, HOSTILE, ON_SCENE, ROLE_NAMES,
                                          UNKNOWN, ContactRegister, Entry, TrackInfo, format_elapsed)
 from perimeter_defense_viz.markers import base_marker, color, line_strip, point, text
 from perimeter_defense_world.geometry import load_layout
@@ -190,7 +190,8 @@ class StatusBoardNode(Node):
             return 'NO SIGNAL', ''
         track, state = self.soldier_task.get(callsign, (0, DETAINED))
         if state != DETAINED:
-            return ('ESCORT' if state == ESCORTING else 'TO CAPTIVE'), f'T{track}'
+            name = {ESCORTING: 'ESCORT', ON_SCENE: 'ON SCENE'}.get(state, 'EN ROUTE')
+            return name, f'T{track}'
         if now - self.last_spot.get(callsign, -1e9) < 5.0:
             return 'REPORTING', 'SPOT'
         return 'PATROL', 'TX OK'
@@ -199,7 +200,8 @@ class StatusBoardNode(Node):
     def role_color(role: int) -> List[float]:
         if role == 0:
             return DIM
-        return {8: [0.45, 0.95, 0.45, 1.0], 9: STATUS_COLORS['ESCORTED']}.get(role, [1.0, 0.62, 0.15, 1.0])
+        return {8: [0.45, 0.95, 0.45, 1.0], 9: STATUS_COLORS['ESCORTED'], 14: [0.45, 0.95, 0.45, 1.0],
+                15: [1.0, 0.3, 0.3, 1.0]}.get(role, [1.0, 0.62, 0.15, 1.0])
 
     def row(self, out: List[Marker], cols: Sequence[float], y: float,
             cells: Sequence[Tuple[str, List[float]]], scale: float = 1.0) -> None:

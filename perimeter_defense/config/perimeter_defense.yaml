@@ -84,6 +84,30 @@ interceptor_allocator:
     role_switch_abs: 1.0      # s, roles change only if the new assignment is better by more than
     role_switch_rel: 0.15     #   max(role_switch_abs, role_switch_rel * cost)
     infeasible_penalty: 30.0  # s added to the cost of a robot that cannot intercept in time
+    # P1 mission: the UGV never captures, it blocks, warns and keeps contact
+    # until a soldier takes over (engagement: capture = the earlier behaviour).
+    engagement: contain       # contain or capture
+    approach_distance: 6.0    # m, closer than this the robot drives to the block point
+    contact_distance: 3.0     # m, in front of the intruder within this: in contact
+    min_distance: 1.5         # m, never closer to the intruder
+    block_standoff: 2.0       # m in front of him on his way to the objective
+    block_cone_deg: 45.0      # half angle of the blocking cone around his way
+    stop_speed: 0.3           # m/s, slower: he stopped
+    away_speed: 0.2           # m/s away from the objective: he turned back
+    comply_time: 2.0          # s of compliance before CONTACT
+    warn_period: 2.0          # s between loudspeaker warnings (ROBOT_WARNING alerts)
+    personnel_period: 5.0     # s between PERSONNEL_REQUEST alerts
+    personnel_timeout: 120.0  # s without a soldier on scene: the request becomes CRITICAL
+    handover_confirm: operator  # operator ("HANDOVER <id>" on /c2/ack) or auto
+    search_timeout: 20.0      # s searching a vanished track, then TRACK_LOST to the operator
+    reacquire_radius: 3.0     # m, a new track this close to the last position is the same intruder
+    lost_guard_timeout: 300.0 # s guarding the objective after TRACK_LOST without "CLOSE <id>"
+    nav_failures_max: 2       # aborted Nav2 goals in a row before the fallback
+    fallback_time: 10.0       # s at the guard point after the fallback
+    objective_alert_distance: 2.0  # m, intruder this close to the objective: OBJECTIVE_THREAT
+    link_lost: 3.0            # s without transponder fixes from a robot: link lost (SAFE)
+    link_restore: 5.0         # s of fixes before the robot is used again
+    heartbeat_period: 0.5     # s, /fleet/heartbeat (C2 heartbeat for the robots)
 
 iff:
   ros__parameters:

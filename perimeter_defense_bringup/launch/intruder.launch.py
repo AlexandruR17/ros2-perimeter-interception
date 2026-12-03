@@ -37,6 +37,9 @@ def _launch(context, *args, **kwargs):
              parameters=[{'use_sim_time': True, 'actor': name, 'spawn': spawn, 'route': route,
                           'start_delay': float(g('start_delay')),
                           'run_when_detected': g('run_when_detected').lower() == 'true',
+                          'on_warning': g('on_warning'),
+                          # contain mode: robots never capture, he reacts to their warnings
+                          'capture_distance': 0.0 if g('engagement') == 'contain' else 1.0,
                           'robots': [r for r in g('robots').split(',') if r]}],
              output='screen'),
     ]
@@ -49,6 +52,9 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('route', default_value='west', description='west or east'),
         DeclareLaunchArgument('start_delay', default_value='10.0'),
         DeclareLaunchArgument('run_when_detected', default_value='true'),
+        DeclareLaunchArgument('engagement', default_value='capture', description='contain or capture'),
+        DeclareLaunchArgument('on_warning', default_value='stop',
+                              description='reaction to a UGV warning: stop, evade or ignore'),
         DeclareLaunchArgument('robots', default_value='lup1,lup2,lup3',
                               description='UGVs that can escort him (ground truth poses)'),
         OpaqueFunction(function=_launch),

@@ -11,7 +11,7 @@ const RO = {
   role: {PATROL: 'PATRULARE', INTERCEPT: 'INTERCEPTARE', GUARD: 'PAZĂ', FLANK: 'FLANC',
          INVESTIGATE: 'INVESTIGARE', SEARCH: 'CĂUTARE', BLOCK: 'BLOCARE', FOLLOW: 'URMĂRIRE',
          HOLD: 'IMOBILIZARE', ESCORT: 'ESCORTĂ', DISPATCH: 'PRELUARE', RETURN: 'RETUR',
-         STANDBY: 'AȘTEPTARE'},
+         STANDBY: 'AȘTEPTARE', WARN: 'AVERTIZARE', CONTACT: 'CONTACT', SAFE: 'STARE SIGURĂ'},
   status: {ALERT: 'ALERTĂ', TRACKED: 'URMĂRIT', LOST: 'PIERDUT', CAPTURED: 'CAPTURAT',
            ESCORTED: 'ESCORTAT', DETAINED: 'REȚINUT', 'NO CONTACT': 'FĂRĂ CONTACT',
            NEUTRALIZED: 'CAPTURAT'},
@@ -438,6 +438,7 @@ const UMPIRE = {
   EXFILTRATED: ['INTRUS EXFILTRAT', 'A părăsit baza prin breșa pe care a intrat', false],
   CAPTURED: ['INTRUS CAPTURAT', 'Imobilizat de UGV', true],
   DETAINED: ['INTRUS REȚINUT', 'Închis în clădirea de arest', true],
+  INTERCEPTED: ['INTRUS OPRIT', 'S-a oprit la avertizarea UGV, contact menținut', true],
 };
 function onExerciseEvent(msg) {
   let ev;
@@ -492,6 +493,13 @@ function ack(id) {
   if (!a || app.acks.has(a.id)) return;
   app.acks.set(a.id, {op: app.operator || '-', at: dtg()});
   addAudit(`ACK "${a.text}"`);
+  // P1 mission: the operator's ACK is the decision the robots wait for.
+  const decision = a.kind === 'HANDOVER' ? 'HANDOVER' : a.kind === 'LOST' ? 'CLOSE' : '';
+  if (decision && a.track && app.ros && app.connected) {
+    new ROSLIB.Topic({ros: app.ros, name: '/c2/ack', messageType: 'std_msgs/String'})
+      .publish(new ROSLIB.Message({data: `${decision} ${a.track}`}));
+    addAudit(`DECIZIE ${decision === 'HANDOVER' ? 'predare confirmată' : 'alertă închisă'} T${a.track}`);
+  }
   renderAlerts();
 }
 function addAudit(text) {

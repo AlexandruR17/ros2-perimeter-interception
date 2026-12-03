@@ -8,7 +8,14 @@ Each soldier:
   - when the defense reports a captured person (track NEUTRALIZED on
     /threats/tracks), the closest free soldier goes there, takes him over
     from the UGV, escorts him to the detention building and reports the
-    custody by radio (/perimeter/custody), then returns to his patrol.
+    custody by radio (/perimeter/custody), then returns to his patrol;
+  - contain mode (P1): when a UGV in contact asks for personnel
+    (PERSONNEL_REQUEST on /fleet/alerts), the quick reaction soldier (qrf,
+    waiting at his post) or else the closest free soldier goes there, follows
+    the latest reported position, reports ON_SCENE once within on_scene_distance
+    of the intruder and waits next to him; when the operator has confirmed the
+    hand-over (the track becomes NEUTRALIZED) he takes him over and escorts him
+    to the detention building as above.
 
 Simulated perception and the escort script use the true actor poses; the
 defense algorithms only receive the radio reports and transponder fixes.
@@ -34,7 +41,8 @@ from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, can_see
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
-CAPTURED_STATES = ('captured',)
+CAPTURED_STATES = ('captured', 'stopped')
+FREE_INTRUDER = ('walking', 'running', 'evading', 'stopped', 'captured', 'reached_target', 'exfiltrating')
 
 
 @dataclass
@@ -45,13 +53,15 @@ class SoldierState:
     cmd_pub: object
     state_pub: object
     sightings: SightingLog
-    mode: str = 'patrol'            # patrol, observing, dispatched, escorting, handover, returning
+    mode: str = 'patrol'            # patrol, observing, dispatched, responding, on_scene, escorting,
+    #                                 handover, returning
     path: List[XY] = field(default_factory=list)
     seg: int = 0
     pose: Optional[XY] = None
     track_id: int = 0
     captive: str = ''
     mode_since: float = 0.0
+    request_time: float = 0.0       # latest personnel request followed (responding)
 
 
 class SoldierControllerNode(Node):
@@ -74,6 +84,9 @@ class SoldierControllerNode(Node):
         self.declare_parameter('pickup_distance', 1.6)
         self.declare_parameter('captive_search_radius', 4.0)
         self.declare_parameter('seed', 7)
+        self.declare_parameter('qrf', ['qrf1'])             # quick reaction soldiers, sent first
+        self.declare_parameter('on_scene_distance', 2.0)    # m from the intruder: ON_SCENE
+        self.declare_parameter('request_timeout', 30.0)     # s without a new request: go back
 
         g = lambda n: self.get_parameter(n).value   # noqa: E731
         self.layout = load_layout(g('zones_file') or None)
@@ -87,6 +100,10 @@ class SoldierControllerNode(Node):
         self.tx_period, self.tx_std = float(g('transponder_period')), float(g('transponder_std'))
         self.pickup_d = float(g('pickup_distance'))
         self.search_r = float(g('captive_search_radius'))
+        self.qrf = set(n for n in g('qrf') if n)
+        self.on_scene_d = float(g('on_scene_distance'))
+        self.request_timeout = float(g('request_timeout'))
+        self.neutralized: set = set()
         obs = ObserverParams(self.observe_range, float(g('observe_time')), float(g('report_period')))
 
         names = [n for n in g('soldiers') if n] or list(self.layout.soldiers)
@@ -123,6 +140,7 @@ class SoldierControllerNode(Node):
         self.tx_pub = self.create_publisher(Transponder, '/perimeter/transponders', 20)
         self.custody_pub = self.create_publisher(Custody, '/perimeter/custody', 10)
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
+        self.create_subscription(Alert, '/fleet/alerts', self.on_fleet_alert, 10)
         self.create_timer(0.1, self.tick)
         self.create_timer(self.tx_period, self.send_transponders)
         self.create_timer(1.0, self.repeat_custody)
@@ -135,12 +153,43 @@ class SoldierControllerNode(Node):
         self.soldiers[name].pose = (msg.position.x, msg.position.y)
 
     # -- captured persons -----------------------------------------------------
+    def free_soldiers(self) -> List[SoldierState]:
+        return [s for s in self.soldiers.values()
+                if s.mode in ('patrol', 'observing', 'returning') and s.pose]
+
+    def on_fleet_alert(self, msg: Alert) -> None:
+        """A UGV in contact asks for personnel: send the QRF (or the closest free soldier)."""
+        if msg.type != Alert.TYPE_PERSONNEL_REQUEST:
+            return
+        tid, pos, now = int(msg.track_id), (msg.position.x, msg.position.y), self.now_s()
+        s = self.soldiers.get(self.handled.get(tid, ''))
+        if s is not None:
+            if s.mode == 'responding' and s.track_id == tid:
+                s.request_time = now
+                if math.dist(s.path[-1], pos) > 1.5:          # he moved: new path
+                    s.path, s.seg = self.planner.plan(s.pose, pos) or [s.pose, pos], 0
+            return
+        free = self.free_soldiers()
+        if not free:
+            return
+        qrf = [f for f in free if f.name in self.qrf]
+        s = min(qrf or free, key=lambda f: math.dist(f.pose, pos))
+        path = self.planner.plan(s.pose, pos)
+        if path is None:
+            return
+        self.handled[tid] = s.name
+        s.track_id, s.captive, s.request_time = tid, '', now
+        self.set_mode(s, 'responding', path)
+        self.report_custody(s, Custody.DISPATCHED)
+        self.get_logger().warn(f'{s.callsign}: responding to {msg.source} for T{tid}')
+
     def on_tracks(self, msg: TrackArray) -> None:
         for t in msg.tracks:
+            if t.state == Track.STATE_NEUTRALIZED:
+                self.neutralized.add(int(t.id))
             if t.state != Track.STATE_NEUTRALIZED or int(t.id) in self.handled:
                 continue
-            free = [s for s in self.soldiers.values()
-                    if s.mode in ('patrol', 'observing', 'returning') and s.pose]
+            free = self.free_soldiers()
             if not free:
                 return
             pos = (t.position.x, t.position.y)
@@ -236,6 +285,9 @@ class SoldierControllerNode(Node):
         if s.mode == 'dispatched':
             self.step_dispatched(s, now)
             return
+        if s.mode in ('responding', 'on_scene'):
+            self.step_responding(s, now)
+            return
         if s.mode == 'escorting':
             v, s.seg, done = pursuit_step(s.pose, s.path, s.seg, self.lookahead, self.escort)
             self.send(s, v)
@@ -269,6 +321,50 @@ class SoldierControllerNode(Node):
         if done and captive is None:
             self.get_logger().warn(f'{s.callsign}: nobody to take over at T{s.track_id}')
             self.go_back(s)
+
+    def nearest_intruder(self, s: SoldierState) -> Optional[str]:
+        cands = {a: p for a, p in self.intruder_pose.items() if self.intruder_state.get(a) in FREE_INTRUDER}
+        return min(cands, key=lambda a: math.dist(cands[a], s.pose), default=None)
+
+    def step_responding(self, s: SoldierState, now: float) -> None:
+        """Contain mode: go to the UGV in contact, stand next to the intruder, take him
+        over once the hand-over is confirmed (track NEUTRALIZED)."""
+        a = self.nearest_intruder(s)
+        d = math.dist(self.intruder_pose[a], s.pose) if a else math.inf
+        if s.mode == 'responding':
+            if d <= self.on_scene_d:
+                self.set_mode(s, 'on_scene')
+                self.report_custody(s, Custody.ON_SCENE)
+                self.get_logger().warn(f'{s.callsign}: on scene next to T{s.track_id}, '
+                                       'waiting for the hand-over')
+            elif now - s.request_time > self.request_timeout:
+                self.get_logger().warn(f'{s.callsign}: no more requests for T{s.track_id}, going back')
+                self.handled.pop(s.track_id, None)
+                self.custody.pop(s.track_id, None)
+                self.go_back(s)
+                return
+            else:
+                v, s.seg, _ = pursuit_step(s.pose, s.path, s.seg, self.lookahead, self.hurry)
+                self.send(s, v)
+                return
+        # On scene: keep next to him (he may still move), take him over when confirmed.
+        if a is None:
+            self.send(s, (0.0, 0.0))
+            return
+        p = self.intruder_pose[a]
+        if s.track_id in self.neutralized and d <= self.on_scene_d + 0.5:
+            s.captive = a
+            self.escort_pub[a].publish(String(data=s.name))
+            path = self.planner.plan(s.pose, self.layout.detention.entry)
+            self.set_mode(s, 'escorting', path or [s.pose, self.layout.detention.entry])
+            self.report_custody(s, Custody.ESCORTING)
+            self.get_logger().warn(f'{s.callsign}: took over T{s.track_id}, escorting to detention')
+            return
+        if d > 1.5:
+            speed = min(self.hurry, (d - 1.5) * 2.0)
+            self.send(s, ((p[0] - s.pose[0]) / d * speed, (p[1] - s.pose[1]) / d * speed))
+        else:
+            self.send(s, (0.0, 0.0))
 
     def go_back(self, s: SoldierState) -> None:
         i = nearest_index(s.patrol, s.pose)

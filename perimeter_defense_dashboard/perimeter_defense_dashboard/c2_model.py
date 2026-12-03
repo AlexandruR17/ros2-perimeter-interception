@@ -18,13 +18,15 @@ XY = Tuple[float, float]
 
 ROLE_NAMES = {0: 'PATROL', 1: 'INTERCEPT', 2: 'GUARD', 3: 'FLANK', 4: 'INVESTIGATE',
               5: 'SEARCH', 6: 'BLOCK', 7: 'FOLLOW', 8: 'HOLD', 9: 'ESCORT',
-              10: 'DISPATCH', 11: 'RETURN', 12: 'STANDBY'}
+              10: 'DISPATCH', 11: 'RETURN', 12: 'STANDBY', 13: 'WARN', 14: 'CONTACT', 15: 'SAFE'}
 TRACK_STATES = {0: 'ALERT', 1: 'TRACKED', 2: 'LOST', 3: 'NEUTRALIZED'}
 CLASSES = {0: 'UNKNOWN', 1: 'FRIEND', 2: 'HOSTILE'}
 SEVERITIES = {0: 'INFO', 1: 'WARNING', 2: 'CRITICAL'}
 ROLE_RO = {'PATROL': 'PATRULARE', 'INTERCEPT': 'INTERCEPTARE', 'GUARD': 'PAZĂ', 'FLANK': 'FLANC',
            'INVESTIGATE': 'INVESTIGARE', 'SEARCH': 'CĂUTARE', 'BLOCK': 'BLOCARE',
-           'FOLLOW': 'URMĂRIRE', 'HOLD': 'IMOBILIZARE', 'ESCORT': 'ESCORTĂ'}
+           'FOLLOW': 'URMĂRIRE', 'HOLD': 'IMOBILIZARE', 'ESCORT': 'ESCORTĂ',
+           'DISPATCH': 'PRELUARE', 'RETURN': 'RETUR', 'STANDBY': 'AȘTEPTARE',
+           'WARN': 'BLOCARE ȘI AVERTIZARE', 'CONTACT': 'MENȚINERE CONTACT', 'SAFE': 'STARE SIGURĂ'}
 
 
 @dataclass
@@ -129,9 +131,11 @@ class ChangeWatch:
         if self.custody.get(track) == state:
             return
         self.custody[track] = state
-        text = {0: f'T{track}: {escort} în drum spre persoana capturată',
+        text = {0: f'T{track}: {escort} în drum spre intrus',
                 1: f'T{track}: escortat de {escort} spre arest',
-                2: f'T{track}: reținut în arest ({escort})'}.get(state, f'T{track}: custodie {state}')
+                2: f'T{track}: reținut în arest ({escort})',
+                3: f'T{track}: {escort} la fața locului, așteaptă confirmarea predării'
+                }.get(state, f'T{track}: custodie {state}')
         log.add(t, 'CUSTODY', 'INFO', text, pos, track)
 
     def track(self, log: EventLog, t: float, tid: int, state: str, cls: str, pos: XY) -> None:

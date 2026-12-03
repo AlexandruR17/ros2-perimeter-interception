@@ -72,8 +72,9 @@ class IffNode(Node):
         self.fixes[msg.id] = Fix(msg.id, (msg.position.x, msg.position.y), to_sec(msg.header.stamp), robot=True)
 
     def on_custody(self, msg: Custody) -> None:
-        # A soldier on an escort duty, and on his way back, may leave his zone.
-        if msg.state in (Custody.DISPATCHED, Custody.ESCORTING):
+        # A soldier on an escort duty (or on scene next to a stopped intruder),
+        # and on his way back, may leave his zone.
+        if msg.state in (Custody.DISPATCHED, Custody.ESCORTING, Custody.ON_SCENE):
             self.on_duty_until[msg.escort] = math.inf
         elif self.on_duty_until.get(msg.escort, math.inf) == math.inf:
             # First DETAINED report (they are repeated): give him time to walk back.

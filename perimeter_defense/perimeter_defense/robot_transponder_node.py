@@ -10,7 +10,10 @@ soldiers' transponders, so a robot is recognised as FRIEND and never
 intercepted.
 
 The fixes travel over the radio link, so a jammed robot loses this
-recognition (simulated network, milestone C).
+recognition (simulated network, milestone C). With the simulated radio
+(perimeter_defense_sim radio_channel) the fixes are published on
+/<robot>/radio/transponder (parameter topic) and the channel relays them to
+/fleet/transponders unless the robot is jammed.
 """
 
 from __future__ import annotations
@@ -30,13 +33,14 @@ class RobotTransponderNode(Node):
         self.declare_parameter('global_frame', 'map')
         self.declare_parameter('period', 0.2)          # s
         self.declare_parameter('accuracy', 0.3)        # m, one sigma of the robot localization
+        self.declare_parameter('topic', '/fleet/transponders')
         self.robot: str = self.get_parameter('robot').value
         self.callsign: str = self.get_parameter('callsign').value or callsign(self.robot)
         self.frame: str = self.get_parameter('global_frame').value
         self.accuracy = float(self.get_parameter('accuracy').value)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.pub = self.create_publisher(Transponder, '/fleet/transponders', 10)
+        self.pub = self.create_publisher(Transponder, self.get_parameter('topic').value, 10)
         self.create_timer(float(self.get_parameter('period').value), self.tick)
 
     def tick(self) -> None:

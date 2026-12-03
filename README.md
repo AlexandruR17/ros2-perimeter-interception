@@ -25,6 +25,7 @@ physical security side.
 | M2 | Intruder actor, fence sensor, lidar person detector, tracker, IFF, one robot following the track, capture and robot escort to detention, status board; optional soldiers on foot | done |
 | M3 | Predictive interception with one robot, naive mode, runtime switch, RViz and dashboard markers | done |
 | M4 | Three robots with roles (engage, guard, flank/block, search), robot-robot recognition, transport robot TRN-1 taking captured persons over | done; multi-robot perception quality open (M6) |
+| P1 | Mission refocus: the UGV never captures; it blocks the intruder in front of him, warns him, keeps contact and hands over to a soldier (QRF) after the operator confirms; lost target search, Nav2 failure fallback, radio link loss with on-board safe state (`engagement:=contain`, default) | done (unit tests and node-level scenario checks; to be validated in Gazebo) |
 | M5 | Own personnel in authorized zones, threat assessor, false alarm scenario S2 (soldiers, transponders and IFF already in M2) | planned |
 | M6 | Multi-target tracking, two intruders, diversion (S3, S4) | planned |
 | M7 | Batch evaluation, CSV and plots | planned |
@@ -118,9 +119,11 @@ evaluation package for metrics.
 | **`fence_sensor`** | / | `/perimeter/breach_<b>/scan` | `/perimeter/fence_alert` |
 | **`person_detector`** | / | `/lupN/scan`, `/map`, `/tf` | `/perimeter/detections` |
 | **`tracker`** | / | `/perimeter/detections`, `/perimeter/fence_alert`, `/perimeter/spot_reports`, `/threats/neutralize`, `/threats/classification`, `/map` | `/threats/tracks` (10 Hz), `/threats/predicted_paths`, `/threats/markers` |
-| **`robot_transponder`** | /lupN | `/tf` | `/fleet/transponders` (own position, 5 Hz) |
+| **`robot_transponder`** | /lupN | `/tf` | `/fleet/transponders` (own position, 5 Hz); `/lupN/radio/transponder` with the simulated radio |
+| **`link_monitor`** | /lupN | `radio/heartbeat`, `/tf` | `patrol_enable`, `speed_limit`, `navigate_to_pose` goal (safe state) |
+| `radio_channel` (sim) | / | `/fleet/heartbeat`, `/lupN/radio/transponder`, `/sim/radio_jam` | `/lupN/radio/heartbeat`, `/fleet/transponders`, `/sim/radio_state` |
 | **`iff`** | / | `/threats/tracks`, `/perimeter/transponders`, `/fleet/transponders`, `/perimeter/custody` | `/threats/classification`, `/perimeter/alerts` |
-| **`interceptor_allocator`** | / | `/threats/tracks`, `/threats/predicted_paths`, `/perimeter/custody`, `/map`, `/c2/mode`, `/tf` | `/lupN/navigate_to_pose`, `/lupN/patrol_enable`, `/lupN/speed_limit`, `/threats/neutralize`, `/fleet/roles` |
+| **`interceptor_allocator`** | / | `/threats/tracks`, `/threats/predicted_paths`, `/perimeter/custody`, `/map`, `/c2/mode`, `/c2/ack`, `/fleet/transponders`, `/tf` | `/lupN/navigate_to_pose`, `/lupN/patrol_enable`, `/lupN/speed_limit`, `/threats/neutralize`, `/fleet/roles`, `/fleet/alerts`, `/fleet/heartbeat` |
 
 Nodes in bold are the individual contribution. Topics under `/sim/` carry
 simulation ground truth and are only used by the scenario scripts and the
@@ -368,7 +371,7 @@ uses a discovery server, reports after 90 s whether every robot localized;
 log in `~/fob3_last.log`):
 
 ```bash
-~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh             # 3 interceptors + TRN-1
+~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh             # 3 interceptors + GIR-1
 ~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh rviz:=false # dashboard only
 ```
 
@@ -398,13 +401,15 @@ the fleet is small; a robot that cannot get ahead of the threat gets a 30 s
 penalty) and gives the robots left over FLANK / BLOCK. The previous
 assignment is kept unless the new one is better by more than
 max(1 s, 15 %), so roles do not flap. Naive mode sends every robot after the
-threat closest to it, nobody guards. A guard or flanker that comes within
-1 m of a hostile person captures him. The dashboard and `/fleet/roles` show
+threat closest to it, nobody guards. With `engagement:=capture` a guard or
+flanker that comes within 1 m of a hostile person captures him (in the
+default contain mode nobody captures, see P1 below). The dashboard and `/fleet/roles` show
 the role and the ETA of every robot.
 
 ### Transport robot TRN-1
 
-A slower transport UGV (`trn1`, call sign TRN-1, 1.2 m/s, sand coloured
+Capture mode only (`engagement:=capture transports:=trn1`; removed from the
+default scenario by the P1 refocus). A slower transport UGV (`trn1`, call sign TRN-1, 1.2 m/s, sand coloured
 cargo box) is parked east of the detention building (`patrol_routes.trn1` in
 zones.yaml) and does not patrol. When an interceptor captures a person it
 holds him; the nearest available transport is dispatched (custody
@@ -413,7 +418,7 @@ DISPATCHED), stops next to him on the detention side, takes him over
 once), escorts him to the detention building and returns to its parking
 place (roles DISPATCH, ESCORT, RETURN, STANDBY on `/fleet/roles`). Without
 a transport, if it is busy, or if it has not arrived within 90 s, the
-interceptor escorts him itself as before. `transports:=none` disables it; with
+interceptor escorts him itself as before. `transports:=none` (default) disables it; with
 soldiers the soldiers escort.
 
 ### Robots seeing robots
@@ -459,6 +464,73 @@ allocator).
 In the six runs the IFF still declared 0 to 3 false hostile tracks per run
 (down from about 10 before the fixes), and one of them led to a false
 capture in a naive run; the false alarm rate is one of the metrics of M7.
+
+## P1 mission: block, warn, keep contact, hand over
+
+After the P1 review the UGV's job is narrowed: it **never captures**. It
+gets in front of the intruder, warns him and keeps contact until a soldier
+arrives; detention stays with people, and only after the operator confirms
+the hand-over. This is the default (`engagement:=contain`); the earlier
+behaviour is still available with `engagement:=capture`.
+
+```bash
+# nominal: LUP-n blocks him, warns him, he stops, GIR-1 comes, the operator confirms (ACK)
+~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh
+# he evades twice before stopping / he ignores the warnings and walks on
+.../run_sim.sh on_warning:=evade
+.../run_sim.sh on_warning:=ignore
+# naive mode for the comparison (FOLLOW the last position, then block)
+.../run_sim.sh mode:=naive
+# no operator in the loop (tests, batch runs)
+.../run_sim.sh handover_confirm:=auto
+# the earlier behaviour (capture and escort by the UGV)
+.../run_sim.sh engagement:=capture
+```
+
+In a second terminal (`source ~/fob3_ws/install/setup.bash`; with the
+discovery server also `export ROS_DISCOVERY_SERVER=127.0.0.1:11811 ROS_SUPER_CLIENT=TRUE`,
+the port is printed by run_sim.sh):
+
+```bash
+ros2 topic echo /fleet/alerts                         # warnings, personnel requests, hand-over, lost, link
+ros2 topic pub --once /c2/ack std_msgs/String "{data: 'HANDOVER 3'}"   # confirm the hand-over of T3
+ros2 topic pub --once /c2/ack std_msgs/String "{data: 'CLOSE 3'}"      # close lost track T3
+ros2 topic pub --once /sim/radio_jam std_msgs/String "{data: 'lup2'}"  # jam LUP-2's radio
+ros2 topic pub --once /sim/radio_jam std_msgs/String "{data: ''}"      # end of jamming
+```
+
+On the dashboard the hand-over and the lost track arrive as alerts; their
+**ACK is the operator's decision** (published on `/c2/ack` and written to
+the audit log).
+
+| Step | What happens | Where |
+|---|---|---|
+| 1. Approach | the engaged UGV drives to the interception point (predictive) or follows (naive), as in M3/M4 | `interceptor_allocator` |
+| 2. Block | within 6 m of a HOSTILE track it drives to the block point: 2 m in front of him on his shortest way to the objective, never closer than 1.5 m | `core/contain.py` `block_point`, `keep_distance` |
+| 3. Warn | in position (within 3 m, inside a 45° cone around his way) role WARN: loudspeaker warning every 2 s (ROBOT_WARNING alert); repositions when he steps out of the cone, backs off when closer than 1.5 m | `in_block_position` |
+| 4. Contact | stopped (below 0.3 m/s) or walking away from the objective for 2 s: role CONTACT, the UGV holds its place facing him | `ComplianceWatch` |
+| 5. Personnel | in WARN and CONTACT a PERSONNEL_REQUEST every 5 s (CRITICAL after 120 s without anybody on scene); the quick reaction soldier GIR-1 (`qrf:=true`, waiting at the detention building) or the closest free soldier responds | `soldier_controller` |
+| 6. Hand-over | the soldier reports custody ON_SCENE within 2 m; the UGV raises HANDOVER_READY; on the operator's confirmation (`HANDOVER <id>`) the track is neutralized, the UGV goes back to patrol and the soldier escorts him to detention | allocator, dashboard ACK |
+
+Exceptions:
+
+| Case | Reaction |
+|---|---|
+| Intruder lost (track deleted) | the UGV SEARCHes his last position, a little towards the objective; a new track within 3 m is the same intruder (reacquired); after 20 s TRACK_LOST CRITICAL to the operator, the UGV goes back to patrol and one UGV GUARDs the objective (during the search too) until `CLOSE <id>` (or 300 s) |
+| Two Nav2 goals aborted in a row, or intruder at the objective (OBJECTIVE_THREAT) | the UGV falls back to the guard point for 10 s and gets a cost penalty, so another UGV takes the engagement over if it can |
+| Radio link lost (no transponder fixes from the UGV for 3 s) | C2: role SAFE, LINK_LOST CRITICAL, no goals sent, left out of the allocation (the others take over). On board (`link_monitor`, no C2 heartbeat for 3 s): patrol paused, 0.5 m/s, drive to the nearest point of its patrol route and wait. Back after 5 s of continuous link (hysteresis) |
+| Own soldier (transponder) | FRIEND by the IFF, never engaged (M2); the responding soldier is exempt from the zone alerts while DISPATCHED / ON_SCENE / ESCORTING |
+
+Intruder script (`on_warning`): `stop` stops at the first warning
+(exercise event INTERCEPTED, "INTRUS OPRIT" on the dashboard); `evade`
+sidesteps for 2 s and walks on, at most twice, then stops; `ignore` walks
+on (the UGV keeps repositioning in front of him; he is stopped by the
+soldier). In contain mode he is never captured by a robot.
+
+Parameters: `interceptor_allocator` in `perimeter_defense/config/perimeter_defense.yaml`
+(engagement, distances, times, hand-over confirmation); launch arguments
+`engagement`, `on_warning`, `qrf`, `handover_confirm`, `radio` of
+`m2_track.launch.py`. Unit tests: `perimeter_defense/test/test_contain.py`.
 
 ## C2 web dashboard
 

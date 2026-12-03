@@ -4,6 +4,10 @@ uint8 TYPE_HOSTILE_CONFIRMED = 2
 uint8 TYPE_OBJECTIVE_THREAT = 3
 uint8 TYPE_TRACK_LOST = 4
 uint8 TYPE_SPOT_REPORT = 5      # soldier sighting reported by radio (coarse position)
+uint8 TYPE_PERSONNEL_REQUEST = 6   # a UGV in contact asks for a soldier (QRF) at the position
+uint8 TYPE_ROBOT_WARNING = 7       # a UGV warns an intruder by loudspeaker (emulated)
+uint8 TYPE_LINK_LOST = 8           # no radio fixes from a UGV: it went to its safe state
+uint8 TYPE_HANDOVER_READY = 9      # soldier on scene: operator confirms the handover
 
 uint8 SEVERITY_INFO = 0
 uint8 SEVERITY_WARNING = 1

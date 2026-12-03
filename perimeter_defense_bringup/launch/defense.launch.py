@@ -16,6 +16,8 @@ def _launch(context, *args, **kwargs):
     transports = [t for t in LaunchConfiguration('transports').perform(context).split(',') if t]
     mode = LaunchConfiguration('mode').perform(context)
     escort_by = LaunchConfiguration('escort_by').perform(context)
+    engagement = LaunchConfiguration('engagement').perform(context)
+    handover = LaunchConfiguration('handover_confirm').perform(context)
     common = {'use_sim_time': True}
     node = lambda exe, extra=None: Node(   # noqa: E731
         package='perimeter_defense', executable=exe, name=exe,
@@ -26,7 +28,8 @@ def _launch(context, *args, **kwargs):
         node('tracker'),
         node('iff'),
         node('interceptor_allocator', {'robots': robots, 'transports': transports or [''], 'mode': mode,
-                                       'escort_by': escort_by}),
+                                       'escort_by': escort_by, 'engagement': engagement,
+                                       'handover_confirm': handover}),
     ]
 
 
@@ -36,5 +39,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('transports', default_value='', description='transport UGVs, comma separated'),
         DeclareLaunchArgument('mode', default_value='predictive', description='predictive or naive'),
         DeclareLaunchArgument('escort_by', default_value='robot', description='robot or soldier'),
+        DeclareLaunchArgument('engagement', default_value='contain',
+                              description='contain (P1: block, warn, keep contact) or capture'),
+        DeclareLaunchArgument('handover_confirm', default_value='operator', description='operator or auto'),
         OpaqueFunction(function=_launch),
     ])

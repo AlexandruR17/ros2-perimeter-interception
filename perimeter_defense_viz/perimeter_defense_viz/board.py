@@ -19,11 +19,11 @@ XY = Tuple[float, float]
 ALERT, TRACKED, LOST, NEUTRALIZED = 0, 1, 2, 3
 UNKNOWN, FRIEND, HOSTILE = 0, 1, 2
 # Custody states (perimeter_defense_msgs/Custody).
-DISPATCHED, ESCORTING, DETAINED = 0, 1, 2
+DISPATCHED, ESCORTING, DETAINED, ON_SCENE = 0, 1, 2, 3
 
 ROLE_NAMES = {0: 'PATROL', 1: 'INTERCEPT', 2: 'GUARD', 3: 'FLANK', 4: 'INVESTIGATE',
               5: 'SEARCH', 6: 'BLOCK', 7: 'FOLLOW', 8: 'HOLD', 9: 'ESCORT',
-              10: 'DISPATCH', 11: 'RETURN', 12: 'STANDBY'}
+              10: 'DISPATCH', 11: 'RETURN', 12: 'STANDBY', 13: 'WARN', 14: 'CONTACT', 15: 'SAFE'}
 CLASS_NAMES = {UNKNOWN: 'UNKNOWN', FRIEND: 'FRIEND', HOSTILE: 'HOSTILE'}
 
 
@@ -68,7 +68,9 @@ class Entry:
             return 'DETAINED'
         if self.custody and self.custody[1] == ESCORTING:
             return 'ESCORTED'
-        if self.state == NEUTRALIZED or self.custody:
+        # A soldier en route or on scene (contain mode) does not stop the contact yet.
+        if self.state == NEUTRALIZED or (self.custody and self.custody[1] not in (DISPATCHED, ON_SCENE)) \
+                or (self.custody and not self.live):
             return 'CAPTURED'
         if not self.live:
             return 'NO CONTACT'
@@ -80,7 +82,7 @@ class Entry:
             return '-'
         escort, state = self.custody
         return {DISPATCHED: f'{escort} EN ROUTE', ESCORTING: f'{escort} ESCORT',
-                DETAINED: f'BY {escort}'}[state]
+                DETAINED: f'BY {escort}', ON_SCENE: f'{escort} ON SCENE'}.get(state, '-')
 
     @property
     def active(self) -> bool:
