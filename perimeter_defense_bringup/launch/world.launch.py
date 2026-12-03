@@ -100,10 +100,10 @@ def _actors_sdf(spec: str) -> str:
         if spawn == 'soldier':
             route = layout.soldiers[name].route
             (x, y), (nx, ny) = route[0], route[1]
-            sdf = actor_sdf(name, x, y, math.atan2(ny - y, nx - x))
+            sdf = actor_sdf(name, x, y, math.atan2(ny - y, nx - x), skin='soldier')
         else:
             x, y = layout.intruder_spawns[spawn]
-            sdf = actor_sdf(name, x, y, math.atan2(ty - y, tx - x))
+            sdf = actor_sdf(name, x, y, math.atan2(ty - y, tx - x), skin='intruder')
         out.append(sdf.split('<sdf version="1.9">')[1].replace('</sdf>', '').strip())
     return '\n'.join(out)
 
