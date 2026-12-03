@@ -21,6 +21,11 @@ robot with
 and it goes to its safe state. engagement:=capture gives the earlier
 behaviour (the UGV captures and escorts).
 
+perception:=emulated (P2 measured step) leaves the intruder actor, the fence
+sensor and the lidar person detector out: an external node publishes the
+person detections on /perimeter/detections (an emulated detection of a
+scripted intruder). Tracking, IFF and allocation run unchanged.
+
 With discovery_server:=true a Fast DDS discovery server is started first and
 every process of the launch uses it. Needed on machines where the default
 multicast discovery does not find all the ~50 processes of three robots
@@ -67,7 +72,9 @@ def _launch(context, *args, **kwargs):
     else:
         soldiers = []
     callsigns = [load_layout().soldiers[s].callsign for s in soldiers]
-    actors = ','.join(['intruder1:north_breach'] + [f'{s}:soldier' for s in soldiers])
+    emulated = g('perception') == 'emulated'
+    intruders = [] if emulated else ['intruder1']
+    actors = ','.join([f'{i}:north_breach' for i in intruders] + [f'{s}:soldier' for s in soldiers])
     # Transport UGVs take captured persons over (not with soldiers, who escort them).
     transports = [] if soldiers else [t for t in g('transports').split(',') if t and t != 'none']
     fleet = robots + transports
@@ -86,16 +93,18 @@ def _launch(context, *args, **kwargs):
             *[include('robot.launch.py', {'robot': t, 'enable_camera': 'false', 'start_patrol': 'false',
                                           'variant': 'transport', 'lidar_rate': g('lidar_rate')})
               for t in transports],
-            include('intruder.launch.py', {'name': 'intruder1', 'spawn': 'north_breach',
-                                           'route': g('route'), 'start_delay': g('start_delay'),
-                                           'robots': ','.join(fleet), 'engagement': g('engagement'),
-                                           'on_warning': g('on_warning')}),
+            *[include('intruder.launch.py', {'name': i, 'spawn': 'north_breach',
+                                             'route': g('route'), 'start_delay': g('start_delay'),
+                                             'robots': ','.join(fleet), 'engagement': g('engagement'),
+                                             'on_warning': g('on_warning')})
+              for i in intruders],
         ]),
         include('defense.launch.py', {'robots': ','.join(robots), 'transports': ','.join(transports),
                                       'mode': g('mode'),
                                       'escort_by': 'soldier' if soldiers else 'robot',
                                       'engagement': g('engagement'),
-                                      'handover_confirm': g('handover_confirm')}),
+                                      'handover_confirm': g('handover_confirm'),
+                                      'perception': g('perception')}),
         Node(package='perimeter_defense_viz', executable='layout_markers', name='layout_markers',
              parameters=[viz_params, {'aerial_variant': g('world_variant'),
                                       'routes': patrol_route or ','.join(robots)}]),
@@ -105,15 +114,18 @@ def _launch(context, *args, **kwargs):
         Node(package='perimeter_defense_viz', executable='status_board', name='status_board',
              parameters=[viz_params, {'use_sim_time': True, 'soldiers': ','.join(callsigns),
                                       'robots': fleet, 'callsigns': [callsign(r) for r in fleet]}]),
-        # Exercise truth overlay (where the actors really are), for the operator only.
-        Node(package='perimeter_defense_sim', executable='truth_markers', name='truth_markers',
-             parameters=[{'use_sim_time': True, 'actors': ['intruder1'],
-                          'friendly_actors': soldiers or [''], 'friendly_labels': callsigns or ['']}]),
         Node(package='rviz2', executable='rviz2', name='rviz2',
              arguments=['-d', os.path.join(bringup, 'rviz', 'fob3.rviz')],
              parameters=[{'use_sim_time': True}],
              condition=IfCondition(g('rviz'))),
     ]
+    if intruders or soldiers:
+        # Exercise truth overlay (where the actors really are), for the operator only.
+        # With perception:=emulated the emulator draws its scripted intruder there itself.
+        actions.append(Node(package='perimeter_defense_sim', executable='truth_markers', name='truth_markers',
+                            parameters=[{'use_sim_time': True, 'actors': intruders or [''],
+                                         'friendly_actors': soldiers or [''],
+                                         'friendly_labels': callsigns or ['']}]))
     if radio:
         actions.append(Node(package='perimeter_defense_sim', executable='radio_channel', name='radio_channel',
                             parameters=[{'use_sim_time': True, 'robots': robots}], output='screen'))
@@ -195,6 +207,9 @@ def generate_launch_description() -> LaunchDescription:
                               description='C2 web dashboard on http://localhost:2525'),
         DeclareLaunchArgument('start_delay', default_value='15.0',
                               description='s before the intruder starts walking'),
+        DeclareLaunchArgument('perception', default_value='lidar',
+                              description='lidar (fence sensor + lidar person detector, intruder actor) or '
+                                          'emulated (no intruder actor; detections from an external node)'),
         DeclareLaunchArgument('discovery_server', default_value='false',
                               description='start a Fast DDS discovery server and use it (WSL2, many robots)'),
         DeclareLaunchArgument('discovery_port', default_value='11811'),

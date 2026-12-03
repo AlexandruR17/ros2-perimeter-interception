@@ -532,6 +532,31 @@ Parameters: `interceptor_allocator` in `perimeter_defense/config/perimeter_defen
 `engagement`, `on_warning`, `qrf`, `handover_confirm`, `radio` of
 `m2_track.launch.py`. Unit tests: `perimeter_defense/test/test_contain.py`.
 
+## P2: measured step (step 5, intercept)
+
+The course P2 kit runs one step of the mission repeatedly and writes every run
+to a CSV. `p2/` holds the project files of the kit (`config.sh`,
+`noduri/pas.py`, `noduri/emulator.py`, `CITESTE.md`); the kit itself (scripts
+and `saii4.py`) is the course's. `scripts/make_p2_kit.sh` unpacks the course
+kit, copies these files and the packages into its `ws/src`:
+
+```bash
+scripts/make_p2_kit.sh ~/saii4_p2_nav2.zip        # -> ~/p2_rizea_marian_alexandru
+scripts/make_p2_kit.sh --update                    # after a change in this repository
+```
+
+The step runs two UGVs (LUP-2, LUP-3) with
+`m2_track.launch.py perception:=emulated`: no intruder actor, no fence sensor
+and no lidar person detector. The emulator walks a scripted intruder from the
+north breach to the depot and publishes his detections on
+`/perimeter/detections`; tracking, IFF and the allocator (contain mode) are
+the real nodes. The step checks, on the true positions, that the engaged UGV
+is within 3 m of the intruder, in the 45 degree cone towards his way to the
+depot, closer to the depot than him and stopped, with the other UGV guarding
+the depot. The injected failure hides the intruder (no more detections): the
+track goes LOST, the step ends unconfirmed and the reaction (search role,
+depot guarded) is measured.
+
 ## C2 web dashboard
 
 Starts with every M2 launch (`dashboard:=false` to disable). It needs

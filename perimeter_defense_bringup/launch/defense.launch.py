@@ -18,13 +18,14 @@ def _launch(context, *args, **kwargs):
     escort_by = LaunchConfiguration('escort_by').perform(context)
     engagement = LaunchConfiguration('engagement').perform(context)
     handover = LaunchConfiguration('handover_confirm').perform(context)
+    emulated = LaunchConfiguration('perception').perform(context) == 'emulated'
     common = {'use_sim_time': True}
     node = lambda exe, extra=None: Node(   # noqa: E731
         package='perimeter_defense', executable=exe, name=exe,
         parameters=[params, common, extra or {}], output='screen')
-    return [
-        node('fence_sensor'),
-        node('person_detector', {'robots': robots + transports}),
+    # perception:=emulated: the detections come from an external (emulator) node.
+    sensors = [] if emulated else [node('fence_sensor'), node('person_detector', {'robots': robots + transports})]
+    return sensors + [
         node('tracker'),
         node('iff'),
         node('interceptor_allocator', {'robots': robots, 'transports': transports or [''], 'mode': mode,
@@ -42,5 +43,6 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('engagement', default_value='contain',
                               description='contain (P1: block, warn, keep contact) or capture'),
         DeclareLaunchArgument('handover_confirm', default_value='operator', description='operator or auto'),
+        DeclareLaunchArgument('perception', default_value='lidar', description='lidar or emulated'),
         OpaqueFunction(function=_launch),
     ])
