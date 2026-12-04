@@ -65,12 +65,17 @@ def _launch(context, *args, **kwargs):
     patrol_route = 'base' if len(robots) == 1 else ''
     contain = g('engagement') == 'contain'
     radio = g('radio').lower() == 'true'
+    layout = load_layout()
+    sentries = [n for n, s in layout.soldiers.items() if s.sentry] \
+        if g('sentries').lower() == 'true' else []
     if g('soldiers').lower() == 'true':
-        soldiers = list(load_layout().soldiers)
-    elif g('qrf').lower() == 'true' and 'qrf1' in load_layout().soldiers:
+        soldiers = [n for n, s in layout.soldiers.items() if not s.sentry]
+    elif g('qrf').lower() == 'true' and 'qrf1' in layout.soldiers:
         soldiers = ['qrf1']           # only the quick reaction soldier
     else:
         soldiers = []
+    # Sentries at their posts take part whenever soldiers escort (not with transport UGVs).
+    soldiers += sentries if soldiers else []
     callsigns = [load_layout().soldiers[s].callsign for s in soldiers]
     emulated = g('perception') == 'emulated'
     intruders = [] if emulated else ['intruder1']
@@ -199,6 +204,9 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('radio', default_value='true',
                               description='simulated radio C2 <-> UGVs (jamming on /sim/radio_jam, '
                                           'safe state on board)'),
+        DeclareLaunchArgument('sentries', default_value='true',
+                              description='sentries at fixed posts (POST-n): the one in range of the '
+                                          'incident takes the intruder over and escorts him on foot'),
         DeclareLaunchArgument('soldiers', default_value='false',
                               description='own soldiers on foot (spot reports, escort); '
                                           'default: fully robotic base'),

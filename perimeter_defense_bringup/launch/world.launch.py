@@ -90,7 +90,8 @@ def _actors_sdf(spec: str) -> str:
     """'name:spawn,name:spawn' -> actor SDF elements.
 
     spawn is a key of intruder_spawns (facing the objective), or 'soldier' for
-    a soldier of zones.yaml (at the start of his route, facing along it).
+    a soldier of zones.yaml (at the start of his route, facing along it; a
+    sentry at his post, facing the middle of the base).
     """
     layout = load_layout()
     tx, ty = layout.objective_target
@@ -99,7 +100,10 @@ def _actors_sdf(spec: str) -> str:
         name, spawn = item.strip().split(':')
         if spawn == 'soldier':
             route = layout.soldiers[name].route
-            (x, y), (nx, ny) = route[0], route[1]
+            (x, y) = route[0]
+            # A sentry (one point, his post) faces the middle of the base.
+            nx, ny = route[1] if len(route) > 1 else (
+                (layout.fence_min[0] + layout.fence_max[0]) / 2, (layout.fence_min[1] + layout.fence_max[1]) / 2)
             sdf = actor_sdf(name, x, y, math.atan2(ny - y, nx - x), skin='soldier')
         else:
             x, y = layout.intruder_spawns[spawn]

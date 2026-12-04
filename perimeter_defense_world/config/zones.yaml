@@ -85,6 +85,13 @@ authorized_zones:
     polygon: [[13.5, 14.5], [25.5, 14.5], [25.5, 25.0], [13.5, 25.0]]
   - name: detention_area
     polygon: [[29.5, 5.8], [36.5, 5.8], [36.5, 13.4], [29.5, 13.4]]
+  # Sentry posts (see sentries below).
+  - name: post_gate
+    polygon: [[15.2, 4.2], [17.2, 4.2], [17.2, 6.2], [15.2, 6.2]]
+  - name: post_north
+    polygon: [[31.0, 21.0], [33.0, 21.0], [33.0, 23.0], [31.0, 23.0]]
+  - name: post_depot
+    polygon: [[17.6, 9.4], [19.6, 9.4], [19.6, 11.0], [17.6, 11.0]]
 
 # Captured intruders are escorted to the detention building by the UGV that
 # captured them (or by a soldier in the scenario with soldiers). The UGV stops
@@ -107,6 +114,19 @@ soldiers:
   # Quick reaction soldier (P1 mission): waits at his post next to the detention
   # building and is the first sent when a UGV in contact asks for personnel.
   qrf1: {callsign: "GIR-1", route: [[30.6, 13.0], [31.6, 13.0]]}
+
+# Sentries: soldiers standing at a fixed post. A sentry leaves his post only for
+# an incident within his response radius (m): when a UGV in contact asks for
+# personnel there, or a captured person waits there, the closest sentry in range
+# goes, takes the intruder over and escorts him on foot to the detention
+# building (the intruder walks in front, the sentry 1 m behind), then returns to
+# his post. Out of every sentry's range, the quick reaction soldier goes.
+# The posts are at least 2 m from the UGV patrol routes and out of the depot
+# entrance road, so they never block a UGV or the depot guard point.
+sentries:
+  sentry_gate:  {callsign: "POST-1", post: [16.3, 5.2],  radius: 12.0}   # main gate, behind the HESCO wall
+  sentry_north: {callsign: "POST-2", post: [32.0, 22.0], radius: 12.0}   # north breach side, by the workshop
+  sentry_depot: {callsign: "POST-3", post: [18.6, 10.0], radius: 10.0}   # depot entrance, behind the sandbags
 
 patrol_routes:
   lup1: [[3.5, 24.5], [14.0, 24.5], [13.5, 15.0], [3.5, 15.0]]

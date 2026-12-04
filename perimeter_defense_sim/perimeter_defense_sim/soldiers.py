@@ -55,6 +55,18 @@ def can_see(layout: BaseLayout, observer: XY, target: XY, observe_range: float) 
             and layout.line_of_sight(observer, target))
 
 
+def choose_responder(free: Sequence, pos: XY, prefer: Optional[set] = None):
+    """Who goes to an incident at pos, among the free soldiers (objects with name,
+    pose, post and radius; post None for a patrol soldier): the closest sentry in
+    whose response radius the incident is, else the closest preferred soldier
+    (QRF), else the closest patrol soldier. A sentry never leaves his post for an
+    incident out of his radius."""
+    sentries = [f for f in free if f.post and math.dist(f.post, pos) <= f.radius]
+    others = [f for f in free if not f.post]
+    preferred = [f for f in others if prefer and f.name in prefer]
+    return min(sentries or preferred or others, key=lambda f: math.dist(f.pose, pos), default=None)
+
+
 def loop_waypoints(route: Sequence[XY]) -> List[XY]:
     """Waypoints of a closed patrol loop; a two-point route is walked back and forth."""
     pts = list(route)

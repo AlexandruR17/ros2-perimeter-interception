@@ -11,8 +11,11 @@ intruder waits. When the UGV that captured him reports the escort
 (/perimeter/custody, ESCORTING by LUP-n within 2.5 m of him) he walks behind
 it and, once it stops next to the detention door, walks into the cell and
 stays there (detained). In the scenario with soldiers the soldier who takes
-him over sends his actor name on /sim/actors/<name>/escort and "cell" at the
-door.
+him over sends his actor name on /sim/actors/<name>/escort (he stops and
+stays next to the soldier), then "lead:<soldier>": he walks in front along the
+path to the detention door at lead_speed, waiting whenever the soldier is more
+than lead_wait_distance behind him, and at the door walks into the cell. A
+"cell" order sends him into the cell from wherever he is.
 
 Contain mode (P1 mission, capture_distance 0: robots never capture): a
 UGV warns him by loudspeaker (ROBOT_WARNING alert on /fleet/alerts, emulated).
@@ -70,6 +73,8 @@ class IntruderControllerNode(Node):
         self.declare_parameter('robots', ['lup1', 'lup2', 'lup3'])
         self.declare_parameter('lookahead', 0.6)
         self.declare_parameter('follow_distance', 1.2)    # m behind the escort
+        self.declare_parameter('lead_speed', 0.9)         # m/s, walking in front of the soldier
+        self.declare_parameter('lead_wait_distance', 2.5)  # m, waits when the soldier is further
         self.declare_parameter('dwell_time', 4.0)         # s at the objective before leaving
         self.declare_parameter('exfiltrate', True)        # leave through the entry breach
         self.declare_parameter('on_warning', 'stop')      # stop, evade or ignore (contain mode)
@@ -91,6 +96,9 @@ class IntruderControllerNode(Node):
         self.robots: List[str] = list(g('robots'))
         self.lookahead = float(g('lookahead'))
         self.follow_d = float(g('follow_distance'))
+        self.lead_speed = float(g('lead_speed'))
+        self.lead_wait = float(g('lead_wait_distance'))
+        self.lead = False                 # walks in front of the escorting soldier
         self.cell: Optional[XY] = layout.detention.cell if layout.detention else None
         self.escort: str = ''
         self.escort_pose: Optional[XY] = None
@@ -206,9 +214,22 @@ class IntruderControllerNode(Node):
             if self.cell is not None:
                 self.set_state('to_cell')
             return
-        if msg.data and msg.data != self.escort:
-            self.escort = msg.data
-            self.create_subscription(Pose, f'/sim/actors/{msg.data}/pose', self.on_escort_pose, 10)
+        name = msg.data
+        lead = name.startswith('lead:')
+        if lead:
+            name = name[len('lead:'):]
+            if self.lead and name == self.escort:
+                return
+        if name and name != self.escort:
+            self.escort = name
+            self.create_subscription(Pose, f'/sim/actors/{name}/pose', self.on_escort_pose, 10)
+        if lead and self.pose is not None and self.layout.detention is not None:
+            entry = self.layout.detention.entry
+            path = self.planner.plan(self.pose, entry)
+            self.path, self.seg = path or [self.pose, entry], 0
+            self.lead = True
+            self.get_logger().info(f'{self.actor}: escorted on foot by {name}, walking to the detention door')
+        if name:
             self.set_state('escorted')
 
     def on_custody(self, msg: Custody) -> None:
@@ -265,7 +286,10 @@ class IntruderControllerNode(Node):
                         and math.dist(self.escort_pose, self.robot_stop) < 1.0):
                     self.set_state('to_cell')
                     return
-            self.follow_escort()
+            if self.lead:
+                self.walk_in_front()
+            else:
+                self.follow_escort()
             self.set_state(self.state)
             return
         if self.state == 'to_cell':
@@ -332,6 +356,21 @@ class IntruderControllerNode(Node):
             self.set_state('running' if self.running else 'walking')
         else:
             self.set_state(self.state)
+
+    def walk_in_front(self) -> None:
+        """Escorted on foot: along the path to the detention door, the soldier behind."""
+        if self.escort_pose is None or math.dist(self.escort_pose, self.pose) > self.lead_wait:
+            self.send(0.0, 0.0)
+            return
+        while self.seg < len(self.path) - 2 and math.dist(self.pose, self.path[self.seg + 1]) < self.lookahead:
+            self.seg += 1
+        goal = self.path[min(self.seg + 1, len(self.path) - 1)]
+        d = math.dist(self.pose, goal) or 1e-6
+        if self.seg >= len(self.path) - 2 and d < 0.4:
+            self.lead = False
+            self.set_state('to_cell' if self.cell is not None else 'captured')
+            return
+        self.send((goal[0] - self.pose[0]) / d * self.lead_speed, (goal[1] - self.pose[1]) / d * self.lead_speed)
 
     def follow_escort(self) -> None:
         if self.escort_pose is None:

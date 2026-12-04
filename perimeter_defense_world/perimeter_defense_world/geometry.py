@@ -69,11 +69,18 @@ class Breach:
 
 @dataclass(frozen=True)
 class Soldier:
-    """Own soldier on foot: call sign and patrol loop."""
+    """Own soldier on foot: call sign and patrol loop. A sentry has a single route
+    point (his post), where he stands, and a response radius (radius > 0): he only
+    leaves his post for an incident within it."""
 
     name: str
     callsign: str
     route: Tuple[Point, ...]
+    radius: float = 0.0
+
+    @property
+    def sentry(self) -> bool:
+        return self.radius > 0.0
 
 
 @dataclass(frozen=True)
@@ -265,8 +272,10 @@ def load_layout(path: Optional[str] = None) -> BaseLayout:
         patrol_routes={k: [_pt(p) for p in v] for k, v in raw['patrol_routes'].items()},
         intruder_spawns={k: _pt(v) for k, v in raw.get('intruder_spawns', {}).items()},
         helipad=_helipad(raw),
-        soldiers={k: Soldier(k, str(v['callsign']), tuple(_pt(p) for p in v['route']))
-                  for k, v in raw.get('soldiers', {}).items()},
+        soldiers={**{k: Soldier(k, str(v['callsign']), tuple(_pt(p) for p in v['route']))
+                     for k, v in raw.get('soldiers', {}).items()},
+                  **{k: Soldier(k, str(v['callsign']), (_pt(v['post']),), float(v['radius']))
+                     for k, v in raw.get('sentries', {}).items()}},
         detention=(Detention(str(raw['detention']['building']), _pt(raw['detention']['entry']),
                              _pt(raw['detention']['cell']), _pt(raw['detention']['robot_stop']))
                    if 'detention' in raw else None),
