@@ -64,6 +64,7 @@ interceptor_allocator:
     escort_by: robot          # robot (fully robotic base) or soldier
     hold_time: 2.0            # s securing the captured person before the escort
     escort_speed: 0.6         # m/s, walking pace of the detainee
+    contact_speed: 0.8        # m/s, speed cap next to the intruder (WARN/CONTACT): no overshoot towards him
     escort_wait_distance: 3.0 # m, the robot waits when the detainee falls behind
     handover_timeout: 20.0    # s at the detention door at most
     inside_margin: 0.6        # m beyond the fence still counted as inside (people in a breach)

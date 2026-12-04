@@ -196,6 +196,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('escort_by', 'robot')        # robot or soldier
         self.declare_parameter('hold_time', 2.0)            # s securing the person before the escort
         self.declare_parameter('escort_speed', 0.6)         # m/s, walking pace of the detainee
+        self.declare_parameter('contact_speed', 0.8)        # m/s, speed cap next to the intruder (WARN/CONTACT)
         self.declare_parameter('escort_wait_distance', 3.0)  # m, robot waits when he falls behind
         self.declare_parameter('handover_timeout', 20.0)    # s at the door before giving up
         self.declare_parameter('inside_margin', 0.6)        # m beyond the fence still counted inside
@@ -250,6 +251,7 @@ class InterceptorAllocatorNode(Node):
         self.escort_by: str = self.get_parameter('escort_by').value
         self.hold_time = float(self.get_parameter('hold_time').value)
         self.escort_speed = float(self.get_parameter('escort_speed').value)
+        self.contact_speed = float(self.get_parameter('contact_speed').value)
         self.escort_wait = float(self.get_parameter('escort_wait_distance').value)
         self.handover_timeout = float(self.get_parameter('handover_timeout').value)
         layout = load_layout(self.get_parameter('zones_file').value or None)
@@ -597,13 +599,18 @@ class InterceptorAllocatorNode(Node):
             self.set_role(r, RoleAssignment.INTERCEPT, t.id)
             self.send_goal(r, goal, facing)
             return True
+        if not in_contact:
+            # Next to him: slow down. At 2 m/s the UGV ran past its goal (1.5-2 m from him)
+            # by 0.5-0.8 m while braking and ended up closer than min_d.
+            r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=self.contact_speed))
         self.set_role(r, RoleAssignment.CONTACT if complied else RoleAssignment.WARN, t.id)
         if d < self.min_d:
             # Too close: back off on the same bearing.
             back = self.clamp_inside(*keep_distance(me, him, self.min_d + 0.3))
-            self.send_goal(r, back, math.atan2(him[1] - back[1], him[0] - back[0]))
+            self.send_goal(r, back, math.atan2(him[1] - back[1], him[0] - back[0]), speed=self.contact_speed)
         elif not positioned:
-            self.send_goal(r, goal, facing)         # he stepped out of the cone: reposition
+            # he stepped out of the cone: reposition
+            self.send_goal(r, goal, facing, speed=self.contact_speed)
         else:
             self.cancel_goal(r)                     # in front of him: stay
             r.eta = 0.0
