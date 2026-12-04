@@ -46,6 +46,8 @@ class AlarmNode(Node):
         self.declare_parameter('banner_height', 2.2)        # m, text height
         self.declare_parameter('ring_radius', 2.0)          # m, pulsing ring around a hostile
         self.declare_parameter('rate', 10.0)
+        self.declare_parameter('linger', 30.0)              # s the alarm stays on after a hostile track is lost
+        self.declare_parameter('same_distance', 6.0)        # m, new hostile track next to a lost one: same person
         g = lambda n: self.get_parameter(n).value   # noqa: E731
         self.frame = str(g('global_frame'))
         self.banner_time = float(g('banner_time'))
@@ -53,7 +55,7 @@ class AlarmNode(Node):
         self.banner_h = float(g('banner_height'))
         self.ring_r = float(g('ring_radius'))
 
-        self.model = AlarmModel()
+        self.model = AlarmModel(linger=float(g('linger')), same_distance=float(g('same_distance')))
         self.banner: Optional[Tuple[AlarmEvent, float]] = None
         self.positions: Dict[int, XY] = {}
         self.rings: Set[int] = set()            # ring markers drawn last time
@@ -73,26 +75,27 @@ class AlarmNode(Node):
     # -- inputs ---------------------------------------------------------------
     def on_alert(self, a: Alert) -> None:
         if a.type == Alert.TYPE_HOSTILE_CONFIRMED and a.track_id:
-            self.emit(self.model.hostile(a.track_id, (a.position.x, a.position.y)))
+            self.emit(self.model.hostile(a.track_id, (a.position.x, a.position.y), self.now()))
 
     def on_tracks(self, msg: TrackArray) -> None:
         ids = set()
+        now = self.now()
         for t in msg.tracks:
             ids.add(t.id)
             xy = (t.position.x, t.position.y)
             self.positions[t.id] = xy
             if t.state == Track.STATE_NEUTRALIZED:
-                self.emit(self.model.in_custody(t.id, xy))
+                self.emit(self.model.in_custody(t.id, xy, now))
             elif t.classification == Track.CLASS_HOSTILE:
-                self.emit(self.model.hostile(t.id, xy))
+                self.emit(self.model.hostile(t.id, xy, now))
         for tid in list(self.model.loose):
             if tid not in ids:
-                self.emit(self.model.gone(tid))
+                self.emit(self.model.gone(tid, now))
         self.positions = {k: v for k, v in self.positions.items() if k in ids}
 
     def on_custody(self, c: Custody) -> None:
         if c.state in (Custody.ESCORTING, Custody.DETAINED):
-            self.emit(self.model.in_custody(c.track_id, (c.position.x, c.position.y)))
+            self.emit(self.model.in_custody(c.track_id, (c.position.x, c.position.y), self.now()))
 
     # -- outputs --------------------------------------------------------------
     def emit(self, events: List[AlarmEvent]) -> None:
@@ -110,6 +113,10 @@ class AlarmNode(Node):
             self.publish_active()
 
     def publish_active(self) -> None:
+        events = self.model.tick(self.now())
+        if events:
+            self.emit(events)
+            return                      # emit() published the new state
         self.active_pub.publish(Bool(data=self.model.active))
 
     def publish_markers(self) -> None:

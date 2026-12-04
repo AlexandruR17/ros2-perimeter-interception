@@ -276,6 +276,19 @@ entrance.
   last seen. Soldiers carry transponders (the IFF makes their tracks FRIEND)
   and cannot stop the intruder; the closest free soldier takes a captured
   intruder over from the robot and escorts him instead.
+- Sentries (`sentries:=true`, default, whenever soldiers escort: with GIR-1
+  or `soldiers:=true`): POST-1 behind the HESCO wall at the main gate, POST-2
+  by the workshop on the north breach side and POST-3 behind the sandbags at
+  the depot entrance stand at their posts (zones.yaml `sentries:`, each with
+  a response radius of 10-12 m, posts at least 2 m off the UGV routes). They
+  watch and radio spot reports like the patrol soldiers. For an incident
+  within his radius (a PERSONNEL_REQUEST from a UGV in contact, or a captured
+  person) the closest free sentry goes first, before GIR-1; out of every
+  sentry's range GIR-1 (or a patrol soldier) goes. At the person he secures
+  him for 2 s, then escorts him on foot: the intruder walks in front along the
+  path to the detention door (0.9 m/s, waiting when the sentry is more than
+  2.5 m behind), the sentry 1 m behind him; at the door the intruder walks into
+  the cell, the sentry reports DETAINED and returns to his post.
 
 If the intruder reaches the depot entrance, the objective is compromised: he
 stays there for 4 s, then runs back out through the breach he came in by. A
@@ -285,6 +298,17 @@ detained) is published on `/sim/exercise/events` and shown for 6 seconds
 (wall clock) as a large umpire banner over the base in RViz and over the map
 in the dashboard ("ARBITRU EXERCIȚIU"); it is exercise control information,
 not used by the defense.
+
+Base alarm (`alarm` node, perimeter_defense_viz): when the IFF confirms a
+hostile, the base alarm sounds until he is in custody. The operator sees a
+temporary banner "INTRUS IDENTIFICAT - T<id>" (red, blinking, 6 s) and later
+"INTRUS CAPTURAT - T<id>" (green) in the dashboard and above the base in RViz,
+with a pulsing red ring on every loose hostile; the dashboard sounds a siren
+(speaker button in the header: browsers only play sound after a click) and the red beacons on
+the watch towers and at the main gate flash in Gazebo (`/c2/alarm/active`,
+bridged to `/fob3/alarm`, AlarmBeacons system). A lost hostile track keeps the
+alarm on for 30 s, and a new hostile track within 6 m of a lost one is taken
+as the same person (no second banner).
 
 In follow mode with one robot the intruder often reaches the depot first;
 predictive interception comes in M3, the guard role at the objective in M4.
@@ -509,7 +533,7 @@ the audit log).
 | 2. Block | within 6 m of a HOSTILE track it drives to the block point: 2 m in front of him on his shortest way to the objective, never closer than 1.5 m | `core/contain.py` `block_point`, `keep_distance` |
 | 3. Warn | in position (within 3 m, inside a 45° cone around his way) role WARN: loudspeaker warning every 2 s (ROBOT_WARNING alert); repositions when he steps out of the cone, backs off when closer than 1.5 m | `in_block_position` |
 | 4. Contact | stopped (below 0.3 m/s) or walking away from the objective for 2 s: role CONTACT, the UGV holds its place facing him | `ComplianceWatch` |
-| 5. Personnel | in WARN and CONTACT a PERSONNEL_REQUEST every 5 s (CRITICAL after 120 s without anybody on scene); the quick reaction soldier GIR-1 (`qrf:=true`, waiting at the detention building) or the closest free soldier responds | `soldier_controller` |
+| 5. Personnel | in WARN and CONTACT a PERSONNEL_REQUEST every 5 s (CRITICAL after 120 s without anybody on scene); the closest sentry in whose radius the incident is, else the quick reaction soldier GIR-1 (`qrf:=true`, waiting at the detention building) or the closest free soldier responds | `soldier_controller` |
 | 6. Hand-over | the soldier reports custody ON_SCENE within 2 m; the UGV raises HANDOVER_READY; on the operator's confirmation (`HANDOVER <id>`) the track is neutralized, the UGV goes back to patrol and the soldier escorts him to detention | allocator, dashboard ACK |
 
 Exceptions:
