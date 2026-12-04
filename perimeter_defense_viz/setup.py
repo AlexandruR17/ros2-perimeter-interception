@@ -22,6 +22,7 @@ setup(
             'layout_markers = perimeter_defense_viz.layout_markers_node:main',
             'fleet_markers = perimeter_defense_viz.fleet_markers_node:main',
             'status_board = perimeter_defense_viz.status_board_node:main',
+            'alarm = perimeter_defense_viz.alarm_node:main',
         ],
     },
 )

@@ -599,6 +599,86 @@ function refresh() {
   $('simtime').textContent = `T+ ${mmss(s.t)} SIM`;
 }
 
+/* ---------- base alarm (alarm node: /c2/alarm/events, /c2/alarm/active) ---------- */
+const alarm = {active: false, sound: false, ctx: null, siren: null, bannerTimer: null};
+const ALARM_TEXT = {
+  HOSTILE: ['INTRUS IDENTIFICAT', 'ostil confirmat de IFF'],
+  CAPTURED: ['INTRUS CAPTURAT', 'preluat de personal'],
+  CLEAR: ['ALARMĂ ÎNCHEIATĂ', 'niciun ostil liber'],
+};
+function onAlarmEvent(msg) {
+  let ev;
+  try { ev = JSON.parse(msg.data); } catch (e) { return; }
+  const [title, sub] = ALARM_TEXT[ev.event] || [ev.text, ''];
+  const where = ev.x !== undefined ? ` · X ${ev.x.toFixed(1)} Y ${ev.y.toFixed(1)}` : '';
+  showAlarmBanner(ev.event.toLowerCase(), ev.track ? `${title} · T${ev.track}` : title, sub + where,
+                  ev.event === 'HOSTILE' ? 6000 : 4500);
+  addAudit(ev.track ? `ALARMĂ ${title} T${ev.track}` : `ALARMĂ ${title}`);
+  if (ev.event === 'CAPTURED') chime();
+}
+function showAlarmBanner(kind, title, sub, ms) {
+  const el = $('alarm-banner');
+  el.className = `alarm-banner ${kind}`;
+  $('alarm-title').textContent = title;
+  $('alarm-sub').textContent = sub;
+  el.hidden = false;
+  clearTimeout(alarm.bannerTimer);
+  alarm.bannerTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+function setAlarm(active) {
+  if (active === alarm.active) return;
+  alarm.active = active;
+  $('alarm-flash').hidden = !active;
+  updateSiren();
+}
+function audio() {
+  if (!alarm.ctx) alarm.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (alarm.ctx.state === 'suspended') alarm.ctx.resume();
+  return alarm.ctx;
+}
+function updateSiren() {
+  const want = alarm.active && alarm.sound;
+  if (want && !alarm.siren) {
+    // Two-tone wail: the pitch sweeps 650-1250 Hz twice a second, no audio files needed.
+    const ctx = audio(), osc = ctx.createOscillator(), lfo = ctx.createOscillator();
+    const depth = ctx.createGain(), gain = ctx.createGain();
+    osc.type = 'sawtooth'; osc.frequency.value = 950;
+    lfo.type = 'triangle'; lfo.frequency.value = 1.0; depth.gain.value = 300;
+    gain.gain.value = 0.08;
+    lfo.connect(depth).connect(osc.frequency);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(); lfo.start();
+    alarm.siren = {osc, lfo, gain};
+  } else if (!want && alarm.siren) {
+    const {osc, lfo, gain} = alarm.siren, ctx = audio();
+    gain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+    osc.stop(ctx.currentTime + 0.3); lfo.stop(ctx.currentTime + 0.3);
+    alarm.siren = null;
+  }
+}
+function chime() {
+  if (!alarm.sound) return;
+  const ctx = audio();
+  [660, 880].forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * 0.18;
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    o.connect(g).connect(ctx.destination);
+    o.start(t); o.stop(t + 0.55);
+  });
+}
+function toggleSound() {
+  alarm.sound = !alarm.sound;
+  if (alarm.sound) audio();
+  const btn = $('sound-btn');
+  btn.classList.toggle('on', alarm.sound);
+  btn.innerHTML = `<i data-lucide="${alarm.sound ? 'volume-2' : 'volume-x'}"></i>`;
+  if (window.lucide) lucide.createIcons();
+  updateSiren();
+}
+
 /* ---------- rosbridge ---------- */
 function connect() {
   const url = `ws://${location.hostname || 'localhost'}:${app.cfg.rosbridge_port}`;
@@ -610,6 +690,11 @@ function connect() {
     state.subscribe(onState);
     new ROSLIB.Topic({ros: app.ros, name: '/sim/exercise/events', messageType: 'std_msgs/String'})
       .subscribe(onExerciseEvent);
+    new ROSLIB.Topic({ros: app.ros, name: '/c2/alarm/events', messageType: 'std_msgs/String'})
+      .subscribe(onAlarmEvent);
+    new ROSLIB.Topic({ros: app.ros, name: '/c2/alarm/active', messageType: 'std_msgs/Bool',
+                      throttle_rate: 500, queue_length: 1})
+      .subscribe((m) => setAlarm(m.data));
     app.logTopic = new ROSLIB.Topic({ros: app.ros, name: '/c2/operator_log', messageType: 'std_msgs/String'});
     if (app.layers.truth) subscribeTruth();
     updateLink();
@@ -714,6 +799,7 @@ function setupUI() {
 
   const night = store.get('c2.night', false);
   setNight(night);
+  $('sound-btn').addEventListener('click', toggleSound);
   $('night-btn').addEventListener('click', () => setNight(!document.body.classList.contains('night')));
 
   app.layers = Object.assign(Object.fromEntries(LAYERS.map(([k, , d]) => [k, d])), store.get('c2.layers', {}));

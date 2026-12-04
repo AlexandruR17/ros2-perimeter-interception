@@ -111,6 +111,8 @@ def _launch(context, *args, **kwargs):
         Node(package='perimeter_defense_viz', executable='fleet_markers', name='fleet_markers',
              parameters=[viz_params, {'use_sim_time': True, 'robots': fleet,
                                       'callsigns': [callsign(r) for r in fleet]}]),
+        Node(package='perimeter_defense_viz', executable='alarm', name='alarm',
+             parameters=[viz_params, {'use_sim_time': True}]),
         Node(package='perimeter_defense_viz', executable='status_board', name='status_board',
              parameters=[viz_params, {'use_sim_time': True, 'soldiers': ','.join(callsigns),
                                       'robots': fleet, 'callsigns': [callsign(r) for r in fleet]}]),

@@ -12,6 +12,9 @@
 <body>
   <div class="banner">EXERCIȚIU · DATE SIMULATE · EXERCIȚIU · DATE SIMULATE</div>
 
+  <div id="alarm-flash" class="alarm-flash" hidden></div>
+  <div id="alarm-banner" class="alarm-banner" hidden><div class="alarm-title" id="alarm-title"></div><div class="alarm-sub mono" id="alarm-sub"></div></div>
+
   <header class="topbar">
     <div class="unit">
       <i data-lucide="shield"></i>
@@ -31,6 +34,7 @@
       <div class="link" id="link"><i data-lucide="radio-tower"></i><span id="link-text">DECONECTAT</span></div>
       <label class="operator"><i data-lucide="user"></i><input id="operator" maxlength="16" placeholder="OPERATOR" spellcheck="false"></label>
       <button id="layers-btn" title="Straturi"><i data-lucide="layers"></i></button>
+      <button id="sound-btn" title="Sunetul alarmei (se pornește cu un clic: browserul nu redă sunet fără acord)"><i data-lucide="volume-x"></i></button>
       <button id="night-btn" title="Mod noapte (roșu)"><i data-lucide="moon"></i></button>
     </div>
   </header>

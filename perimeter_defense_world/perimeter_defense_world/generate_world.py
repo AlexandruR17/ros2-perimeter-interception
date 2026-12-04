@@ -362,6 +362,49 @@ def lighting(layout: BaseLayout, night: bool, shadows: bool = True) -> str:
     return ''.join(parts)
 
 
+BEACON_PREFIX = 'alarm_beacon'   # names the AlarmBeacons system looks for
+
+
+def beacon_model(name: str, x: float, y: float, z: float, pole: float = 0.0) -> str:
+    """Alarm beacon: a red lamp and a point light, dark until the AlarmBeacons system
+    (perimeter_defense_gz_plugins) makes them flash. Visual only, no collision: the
+    lidar, the maps and the localization do not change. pole: height of a mast below
+    the lamp (0 on a tower cabin)."""
+    mast = ''
+    if pole > 0.0:
+        mast = (f'<visual name="mast"><pose>0 0 {-pole / 2:.3f} 0 0 0</pose>'
+                f'<geometry><cylinder><radius>0.05</radius><length>{pole:.3f}</length></cylinder></geometry>'
+                f'{_material("metal")}</visual>')
+    return (f'<model name="{name}"><static>true</static><pose>{x:.3f} {y:.3f} {z:.3f} 0 0 0</pose>'
+            f'<link name="link">{mast}'
+            '<visual name="base"><pose>0 0 -0.06 0 0 0</pose>'
+            '<geometry><cylinder><radius>0.16</radius><length>0.08</length></cylinder></geometry>'
+            '<material><ambient>0.1 0.1 0.1 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>'
+            f'<visual name="{BEACON_PREFIX}_lamp"><pose>0 0 0.1 0 0 0</pose>'
+            '<geometry><cylinder><radius>0.13</radius><length>0.22</length></cylinder></geometry>'
+            '<material><ambient>0.25 0.03 0.02 1</ambient><diffuse>0.25 0.03 0.02 1</diffuse>'
+            '<specular>0.6 0.6 0.6 1</specular></material></visual>'
+            f'<light type="point" name="{BEACON_PREFIX}_light"><pose>0 0 0.35 0 0 0</pose>'
+            '<cast_shadows>false</cast_shadows><intensity>0</intensity>'
+            '<diffuse>1 0.2 0.05 1</diffuse><specular>0.6 0.1 0 1</specular>'
+            '<attenuation><range>18</range><constant>0.3</constant><linear>0.08</linear>'
+            '<quadratic>0.01</quadratic></attenuation></light>'
+            '</link></model>')
+
+
+def beacon_models(layout: BaseLayout) -> List[str]:
+    """One beacon on every watch tower cabin and one on a mast at the main gate."""
+    out = []
+    for p in layout.props:
+        if p.kind == 'tower':
+            out.append(beacon_model(f'{BEACON_PREFIX}_{p.name}', p.center[0], p.center[1], p.height + 1.28))
+    gate = layout.surroundings.get('main_gate')
+    if gate:
+        gx = gate['to'] + 0.6
+        out.append(beacon_model(f'{BEACON_PREFIX}_gate', gx, layout.fence_min[1] - 0.4, 3.2, pole=3.1))
+    return out
+
+
 def world_sdf(layout: BaseLayout, night: bool = False, name: str = 'fob3', lite: bool = False) -> str:
     """World SDF. lite drops shadows and the decorative tree rows outside the
     fence (more than half of the visuals) for laptops with integrated or
@@ -370,6 +413,7 @@ def world_sdf(layout: BaseLayout, night: bool = False, name: str = 'fob3', lite:
     models += [building_model(b) for b in layout.buildings]
     models += [prop_model(p) for p in layout.props]
     models += [breach_sensor_model(layout, br) for br in layout.breaches]
+    models += beacon_models(layout)
     trees = '' if lite else windbreak_model(layout)
     if trees:
         models.append(trees)
@@ -386,6 +430,11 @@ def world_sdf(layout: BaseLayout, night: bool = False, name: str = 'fob3', lite:
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
     <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="AlarmBeacons" name="perimeter_defense::AlarmBeacons">
+      <topic>/fob3/alarm</topic>
+      <prefix>{BEACON_PREFIX}</prefix>
+      <period>0.8</period>
+    </plugin>
     <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
       <render_engine>ogre2</render_engine>
     </plugin>

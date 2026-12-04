@@ -123,6 +123,10 @@ def _world_bridge_config(clock_topic: str) -> str:
          'ros_type_name': 'rosgraph_msgs/msg/Clock', 'gz_type_name': 'gz.msgs.Clock',
          'direction': 'GZ_TO_ROS'},
     ]
+    # Base alarm (perimeter_defense_viz alarm node) -> AlarmBeacons system: the beacons flash.
+    entries.append({'ros_topic_name': '/c2/alarm/active', 'gz_topic_name': '/fob3/alarm',
+                    'ros_type_name': 'std_msgs/msg/Bool', 'gz_type_name': 'gz.msgs.Boolean',
+                    'direction': 'ROS_TO_GZ'})
     for br in layout.breaches:
         topic = f'/perimeter/breach_{br.name}/scan'
         entries.append({'ros_topic_name': topic, 'gz_topic_name': topic,

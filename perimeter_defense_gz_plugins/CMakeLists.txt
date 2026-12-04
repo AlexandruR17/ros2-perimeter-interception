@@ -36,5 +36,15 @@ target_link_libraries(ClockThrottle
 )
 install(TARGETS ClockThrottle LIBRARY DESTINATION lib)
 
+add_library(AlarmBeacons SHARED src/AlarmBeacons.cc)
+target_link_libraries(AlarmBeacons
+  gz-sim::core
+  gz-plugin::register
+  gz-transport::core
+  gz-msgs::core
+  gz-math::core
+)
+install(TARGETS AlarmBeacons LIBRARY DESTINATION lib)
+
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/${PROJECT_NAME}.dsv.in")
 ament_package()
