@@ -18,9 +18,9 @@ this node replaces both:
     he stops when a ROBOT_WARNING alert is issued within 3 m of him by a UGV
     that is within 5 m (/fleet/alerts);
   * he is a body: he does not walk through a UGV standing in his way (waits while a
-    UGV is within 0.9 m ahead of him), and he is an obstacle for Nav2: a point cloud
-    on /sim/emulated/intruder_obstacle, an observation source of the local costmap (the
-    lidar would see a real person; the decision nodes never read it);
+    UGV is within 0.9 m ahead of him). He is not in Gazebo, so the lidar and the Nav2
+    costmaps do not see him (an obstacle source in the costmaps was tried: it made Nav2
+    abort the goals next to him and the roles swap, see CITESTE.md);
   * once the track is neutralized (/threats/neutralize: the hand-over to the
     personnel, step 7, emulated between runs) he is taken away: no detections.
 
@@ -36,9 +36,7 @@ import math
 import random
 
 from geometry_msgs.msg import Pose, PoseStamped
-from sensor_msgs.msg import PointCloud2
-from sensor_msgs_py import point_cloud2
-from std_msgs.msg import Header, String, UInt32
+from std_msgs.msg import String, UInt32
 from visualization_msgs.msg import Marker, MarkerArray
 
 from perimeter_defense_msgs.msg import Alert, Detection, DetectionArray
@@ -89,9 +87,6 @@ class Emulator(EmulatorBaza):
         self.truth_pub = self.create_publisher(PoseStamped, '/sim/emulated/intruder_pose', 10)
         self.state_pub = self.create_publisher(String, '/sim/emulated/intruder_state', 10)
         self.marker_pub = self.create_publisher(MarkerArray, '/sim/truth_markers', 10)
-        self.obstacle_pub = self.create_publisher(PointCloud2, '/sim/emulated/intruder_obstacle', 10)
-        ring = [(0.25 * math.cos(a * math.pi / 4), 0.25 * math.sin(a * math.pi / 4)) for a in range(8)]
-        self.body = [(0.0, 0.0)] + ring          # 0.5 m wide person, as points
         for r in self.robots:
             self.create_subscription(Pose, f'/sim/ground_truth/{r}/pose',
                                      lambda m, r=r: self.robot_pos.__setitem__(r, (m.position.x, m.position.y)), 10)
@@ -148,7 +143,6 @@ class Emulator(EmulatorBaza):
         stamp = self.get_clock().now().to_msg()
         if self.state in VISIBLE:
             self.publish_detection(stamp)
-            self.publish_obstacle(stamp)
         if self.state != 'idle':
             truth = PoseStamped()
             truth.header.stamp, truth.header.frame_id = stamp, 'map'
@@ -166,11 +160,6 @@ class Emulator(EmulatorBaza):
             if math.hypot(dx, dy) < 0.9 and dx * hx + dy * hy > 0.0:
                 return True
         return False
-
-    def publish_obstacle(self, stamp):
-        cloud = point_cloud2.create_cloud_xyz32(
-            Header(stamp=stamp, frame_id='map'), [(self.pos[0] + x, self.pos[1] + y, 0.5) for x, y in self.body])
-        self.obstacle_pub.publish(cloud)
 
     def point_at(self, s):
         for a, b in zip(self.path, self.path[1:]):

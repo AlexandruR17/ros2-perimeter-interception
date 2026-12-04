@@ -54,7 +54,7 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
 |---|---|---|---|
 | UGV-urile LUP-2, LUP-3 | Gazebo Harmonic, tracțiune diferențială, lidar 2D, Nav2 + AMCL pe harta bazei | zgomotul odometriei (`odom_noise`) | al treilea UGV, robotul de transport |
 | Baza FOB-3 | gardul, breșele, clădirile, depozitul (lumea și harta din `perimeter_defense_world`) | — | decorul exterior detaliat (`quality:=low`) |
-| Intrusul | — | `noduri/emulator.py`: traseu scriptat breșa de nord → depozit (A*, 1,3 m/s); publică poziția reală pe `/sim/emulated/intruder_pose` (doar pentru evaluare); este și obstacol pentru Nav2 (nor de puncte pe `/sim/emulated/intruder_obstacle`, sursă în costmap-ul local, cum l-ar vedea lidarul) și nu trece prin UGV-ul aflat în fața lui | actorul animat din Gazebo |
+| Intrusul | — | `noduri/emulator.py`: traseu scriptat breșa de nord → depozit (A*, 1,3 m/s); publică poziția reală pe `/sim/emulated/intruder_pose` (doar pentru evaluare); nu trece prin UGV-ul aflat în fața lui | intrusul ca obstacol în costmap-urile Nav2 (vezi secțiunea 6) | actorul animat din Gazebo |
 | Detecția persoanei | — | `noduri/emulator.py`: `/perimeter/detections` (`DetectionArray`, reperul `map`, 10 Hz, zgomot 0,10 m) | senzorul de gard, detectorul lidar |
 | Urmărirea, IFF, alocarea | nodurile reale `tracker`, `iff`, `interceptor_allocator` (contribuția mea) | — | — |
 | Reacția intrusului la avertizare | — | se oprește la o avertizare (`/fleet/alerts`, ROBOT_WARNING) emisă la sub 3 m de el, de un UGV aflat la sub 5 m | ocolirea |
@@ -122,6 +122,7 @@ Coloanele proprii:
 
 - Detecția și identificarea intrusului sunt emulate: detecția este perfectă cât timp intrusul este „vizibil”, fără ocluzii reale și fără alarme false. Detectorul lidar și senzorul de gard există în proiect (`perception:=lidar`), dar nu sunt măsurate aici.
 - Căutarea merge doar spre poziția prezisă a intrusului (predicția din momentul pierderii); nu există încă o căutare sistematică a zonei (în spatele clădirilor). În P3: căutarea pe sectoare, cu ambii UGV dacă depozitul rămâne acoperit.
+- Intrusul emulat nu există în Gazebo, deci lidarul și costmap-urile Nav2 nu îl văd: UGV-ul nu îl ocolește, iar distanța minimă de 1,5 m este păstrată doar de alocator (în WARN/CONTACT se retrage dacă e prea aproape). Am încercat intrusul ca sursă de obstacole în costmap-uri (nor de puncte): Nav2 abandona obiectivele de lângă el, iar alocatorul schimba rolurile între UGV-uri, așa că am renunțat. În P3: intrusul ca actor Gazebo, văzut de lidar.
 - Predarea către personal (pasul 7) și confirmarea operatorului sunt emulate între rulări; anularea de către operator nu este măsurată.
 - În P3: misiunea întreagă, cu pașii 1-8, comparația predictiv-naiv pe cel puțin 10 rulări per configurație, soldatul GIR-1 și ocolirea la avertizare.
 
