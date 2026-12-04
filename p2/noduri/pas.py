@@ -185,6 +185,11 @@ class Pas(PasMasurat):
         v = self.roles.get(r)
         return (v[0], v[1]) if v and self.proaspat(v[4], 2.0) else None
 
+    def old_tracks(self):
+        """Tracks of the previous incident still kept by the tracker (a neutralized track stays
+        10 s; a new intruder walking past it would be merged into it), robots excluded."""
+        return sorted(i for i, t in self.tracks.items() if t.classification != Track.CLASS_FRIEND)
+
     def threats(self):
         if not self.proaspat(self.t_tracks, self.g('vechime_max_s')):
             return {}
@@ -246,15 +251,15 @@ class Pas(PasMasurat):
 
         def ready():
             roles = [self.role(r) for r in self.robots]
-            return (self.tree is not None and self.proaspat(self.t_tracks, 2.0) and not self.threats()
+            return (self.tree is not None and self.proaspat(self.t_tracks, 2.0) and not self.old_tracks()
                     and all(v is not None and v[0] == R.PATROL for v in roles))
         if self.asteapta_conditie(ready, self.g('pregatire_s'), timp_real_max_s=5 * self.g('pregatire_s')):
             self.asteapta(1.0)
             return True
         missing = [r for r in self.robots if (self.role(r) or (None,))[0] != R.PATROL]
         why = ('no map' if self.tree is None else 'no /threats/tracks (tracker not running?)'
-               if not self.proaspat(self.t_tracks, 2.0) else f'threats left: {list(self.threats())}'
-               if self.threats() else f'not on patrol: {missing}')
+               if not self.proaspat(self.t_tracks, 2.0) else f'tracks left: {self.old_tracks()}'
+               if self.old_tracks() else f'not on patrol: {missing}')
         return Rezultat('ESUAT', f'start state not reached: {why}')
 
     def preconditie(self):
