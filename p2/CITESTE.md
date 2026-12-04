@@ -105,12 +105,42 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
 
 ## 5. Rezultatele
 
-COMPLETAȚI după rulări:
-- rulări confirmate din 5 (nominal) și din 3 (eșec);
-- `contact_s` și `dist_intrus_m` (medie, minim, maxim);
-- `min_intrus_depozit_m`;
-- `pierdut_s` și `cautare_s`;
-- comparația cu criteriile din P1: contact sub 20 s, căutarea pornită în cel mult 2 s, depozitul păzit tot timpul.
+Rulările oficiale, pe laptopul meu, într-o singură sesiune (`rezultate/rulari.csv`):
+
+| Scenariu | Rulări | Rezultat | Confirmate |
+|---|---|---|---|
+| nominal | 5 | 5 × OK | 5 din 5 |
+| eșec (intrus pierdut) | 3 | 3 × PIERDUT, cu reacția corectă | reacția corectă în 3 din 3 |
+
+**Nominal:**
+
+| Mărime | Medie | Minim | Maxim |
+|---|---|---|---|
+| `contact_s` (de la ținta ostilă la poziția de blocare), s | 6,9 | 6,3 | 7,9 |
+| `dist_intrus_m` (UGV-intrus la final), m | 1,63 | 1,50 | 1,86 |
+| `min_intrus_depozit_m` (cât s-a apropiat intrusul de depozit), m | 9,97 | 8,97 | 11,10 |
+| `durata_s` (pasul întreg), s | 12,1 | 11,2 | 12,6 |
+| `oprire_s` (până la oprirea confirmată din odometrie), s | 1,7 | 0,9 | 2,7 |
+
+- În toate cele 5 rulări UGV-ul a fost în con (`in_con`), mai aproape de depozit decât intrusul, oprit, la cel puțin 1,5 m de intrus. Depozitul a fost păzit tot timpul (`paza_ok`).
+- În rularea 2, ținta a fost predată de la LUP-2 la LUP-3 la începutul rulării. LUP-3 păzea la început, de aceea coloana `paza` arată tot LUP-3; LUP-2 a preluat paza.
+
+**Eșec:**
+- `pierdut_s` (ținta trece în PIERDUT după ultima detecție): 1,4 s, 1,4 s, 1,51 s;
+- `cautare_s` (căutarea pornește după PIERDUT): 0,1 s, 0,1 s, 0,3 s;
+- depozitul a fost păzit în toate cele 3 rulări, iar starea sigură a fost confirmată de fiecare dată.
+
+**Comparația cu criteriile din P1:**
+
+| Criteriu P1 | Măsurat | Îndeplinit |
+|---|---|---|
+| contact în cel mult 20 s de la ținta ostilă | maximum 7,9 s | da |
+| distanța minimă de 1,5 m față de intrus | minimum 1,50 m | da |
+| intrusul nu ajunge la intrarea depozitului (2 m) | cel mai aproape 8,97 m | da |
+| căutarea pornită în cel mult 2 s după PIERDUT | maximum 0,3 s | da |
+| depozitul păzit tot timpul | 8 din 8 rulări | da |
+
+Pe parcursul dezvoltării, rulările nu au ieșit la fel de bine: la început erau confirmate 2-3 din 5 nominale. Cauzele găsite și reparate sunt în secțiunea 4, la „Ce s-a schimbat față de P1”.
 
 Coloanele proprii:
 - `mod`: predictiv sau naiv;
@@ -129,6 +159,7 @@ Coloanele proprii:
 - Detecția și identificarea intrusului sunt emulate: detecția este perfectă cât timp intrusul este „vizibil”, fără ocluzii reale și fără alarme false. Detectorul lidar și senzorul de gard există în proiect (`perception:=lidar`), dar nu sunt măsurate aici.
 - Căutarea merge doar spre poziția prezisă a intrusului (predicția din momentul pierderii); nu există încă o căutare sistematică a zonei (în spatele clădirilor). În P3: căutarea pe sectoare, cu ambii UGV dacă depozitul rămâne acoperit.
 - Intrusul emulat nu există în Gazebo, deci lidarul și costmap-urile Nav2 nu îl văd: UGV-ul nu îl ocolește, iar distanța minimă de 1,5 m este păstrată doar de alocator (în WARN/CONTACT se retrage dacă e prea aproape). Am încercat intrusul ca sursă de obstacole în costmap-uri (nor de puncte): Nav2 abandona obiectivele de lângă el, iar alocatorul schimba rolurile între UGV-uri, așa că am renunțat. În P3: intrusul ca actor Gazebo, văzut de lidar.
+- Rezultatele vin dintr-un singur traseu al intrusului (breșa de nord, spre depozit) și din doar 5 + 3 rulări. Marja de distanță depinde de întârzierea dintre detecție și avertizare, de aceea avertizarea pornește de la 4,5 m. Pe un calculator mai încărcat, intrusul se poate opri mai aproape de 1,5 m: în containerul de test cu 4 nuclee a trebuit să încetinesc Gazebo ca Nav2 să meargă la frecvența normală.
 - Predarea către personal (pasul 7) și confirmarea operatorului sunt emulate între rulări; anularea de către operator nu este măsurată.
 - În P3: misiunea întreagă, cu pașii 1-8, comparația predictiv-naiv pe cel puțin 10 rulări per configurație, soldatul GIR-1 și ocolirea la avertizare.
 
