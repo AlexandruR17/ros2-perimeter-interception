@@ -64,7 +64,7 @@ interceptor_allocator:
     escort_by: robot          # robot (fully robotic base) or soldier
     hold_time: 2.0            # s securing the captured person before the escort
     escort_speed: 0.6         # m/s, walking pace of the detainee
-    contact_speed: 0.8        # m/s, speed cap next to the intruder (WARN/CONTACT): no overshoot towards him
+    contact_speed: 0.8        # m/s, speed cap within contact_distance of the intruder: no overshoot towards him
     escort_wait_distance: 3.0 # m, the robot waits when the detainee falls behind
     handover_timeout: 20.0    # s at the detention door at most
     inside_margin: 0.6        # m beyond the fence still counted as inside (people in a breach)
@@ -91,6 +91,7 @@ interceptor_allocator:
     engagement: contain       # contain or capture
     approach_distance: 6.0    # m, closer than this the robot drives to the block point
     contact_distance: 3.0     # m, in front of the intruder within this: in contact
+    warn_distance: 4.5        # m, the warning starts this close, from any side (he obeys a UGV within 5 m)
     min_distance: 1.5         # m, never closer to the intruder
     block_standoff: 2.0       # m in front of him on his way to the objective
     block_cone_deg: 45.0      # half angle of the blocking cone around his way

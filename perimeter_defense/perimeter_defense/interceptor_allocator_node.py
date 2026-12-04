@@ -168,6 +168,7 @@ class RobotState:
     nav_failures: int = 0            # aborted Nav2 goals in a row
     fallback_until: float = -1e9     # guards instead of engaging until then
     last_warn: float = -1e9
+    slow: bool = False             # speed capped next to the intruder
     last_request: float = -1e9
     first_request: float = 0.0
     search_id: int = 0               # vanished track this robot is searching for
@@ -222,6 +223,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('engagement', 'contain')     # contain (never captures) or capture
         self.declare_parameter('approach_distance', 6.0)    # m, closer: drive to the block point
         self.declare_parameter('contact_distance', 3.0)     # m, in front of him within this: in contact
+        self.declare_parameter('warn_distance', 4.5)        # m, the warning starts this close, from any side
         self.declare_parameter('min_distance', 1.5)         # m, never closer to the intruder
         self.declare_parameter('block_standoff', 2.0)       # m in front of him on his way to the objective
         self.declare_parameter('block_cone_deg', 45.0)      # half angle of the blocking cone
@@ -290,6 +292,7 @@ class InterceptorAllocatorNode(Node):
             raise ValueError(f'engagement must be one of {ENGAGEMENTS}, not "{self.engagement}"')
         self.approach_d = float(gp('approach_distance'))
         self.contact_d = float(gp('contact_distance'))
+        self.warn_d = float(gp('warn_distance'))
         self.min_d = float(gp('min_distance'))
         self.block_standoff = float(gp('block_standoff'))
         self.cone = float(gp('block_cone_deg'))
@@ -581,7 +584,7 @@ class InterceptorAllocatorNode(Node):
         me, him = r.pose[:2], (t.position.x, t.position.y)
         d = math.dist(me, him)
         in_contact = r.role in (RoleAssignment.WARN, RoleAssignment.CONTACT)
-        if d > self.approach_d and not (in_contact and d <= self.contact_d + 1.5):
+        if d > self.approach_d and not (in_contact and d <= self.warn_d + 1.5):
             return False
         now = self.now_s()
         path = self.contain_path(t)
@@ -592,25 +595,29 @@ class InterceptorAllocatorNode(Node):
         complied = self.compliance.update(t.id, now, him, (t.velocity.x, t.velocity.y), self.objective)
         facing = math.atan2(him[1] - goal[1], him[0] - goal[0])
         r.eta = self.driving_distance(r, goal) / self.planning_speed
-        if not (positioned or in_contact or d <= self.contact_d):
-            # Within contact distance the loudspeaker reaches him from any side: warn now and
-            # keep driving to the block point. Warning only once in the cone let him walk on
-            # while a UGV coming from the side turned in, and he ended up closer than min_d.
+        if not (positioned or in_contact or d <= self.warn_d):
+            # Within warn_distance the loudspeaker reaches him from any side: warn now and keep
+            # driving to the block point. Warning only in the cone, or only at 3 m, let him walk
+            # on during the detection-to-warning delay (about 1 s, closing at over 3 m/s) and
+            # he ended up closer than min_d.
             self.set_role(r, RoleAssignment.INTERCEPT, t.id)
             self.send_goal(r, goal, facing)
             return True
-        if not in_contact:
-            # Next to him: slow down. At 2 m/s the UGV ran past its goal (1.5-2 m from him)
-            # by 0.5-0.8 m while braking and ended up closer than min_d.
-            r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=self.contact_speed))
+        slow = d <= self.contact_d
+        if slow != r.slow:
+            # Within contact distance: slow down, no overshoot towards him; farther: full speed
+            # to reposition in time.
+            r.slow = slow
+            r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=self.contact_speed if slow else 0.0))
+        cap = self.contact_speed if slow else 0.0
         self.set_role(r, RoleAssignment.CONTACT if complied else RoleAssignment.WARN, t.id)
         if d < self.min_d:
             # Too close: back off on the same bearing.
             back = self.clamp_inside(*keep_distance(me, him, self.min_d + 0.3))
-            self.send_goal(r, back, math.atan2(him[1] - back[1], him[0] - back[0]), speed=self.contact_speed)
+            self.send_goal(r, back, math.atan2(him[1] - back[1], him[0] - back[0]), speed=cap)
         elif not positioned:
             # he stepped out of the cone: reposition
-            self.send_goal(r, goal, facing, speed=self.contact_speed)
+            self.send_goal(r, goal, facing, speed=cap)
         else:
             self.cancel_goal(r)                     # in front of him: stay
             r.eta = 0.0
@@ -1138,6 +1145,7 @@ class InterceptorAllocatorNode(Node):
             return
         # Lift the patrol speed cap (0 means no limit) or set the escort pace.
         r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=float(speed)))
+        r.slow = speed > 0.0
         msg = NavigateToPose.Goal()
         msg.pose = PoseStamped()
         msg.pose.header.frame_id = self.frame

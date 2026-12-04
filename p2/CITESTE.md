@@ -43,14 +43,14 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
 - **Timpul maxim:** dublul timpului estimat (ETA din `/fleet/roles`), între 15 s și 60 s.
   La expirare se citesc întâi pozițiile: dacă UGV-ul este deja în poziție, pasul este reușit (ca în P1).
 - **Starea sigură (`stare_sigura`), verificată, nu presupusă:** depozitul rămâne păzit de un UGV, iar niciun UGV nu este la mai puțin de 1,5 m de intrus.
-- **Pregătirea (`pregateste`, nemăsurată):** se închide incidentul anterior. Predarea către personal (pasul 7) este emulată prin neutralizarea țintei, iar ținta pierdută este închisă de operator (`CLOSE <id>` pe `/c2/ack`). Apoi se așteaptă ca ambii UGV să fie din nou în patrulare, fără nicio țintă. Pozițiile de start variază, deci rulările nu pornesc identic.
+- **Pregătirea (`pregateste`, nemăsurată):** se închide incidentul anterior. Predarea către personal (pasul 7) este emulată prin neutralizarea țintei, iar ținta pierdută este închisă de operator (`CLOSE <id>` pe `/c2/ack`). Apoi se așteaptă ca ambii UGV să fie din nou în patrulare, cu fix radio și fără nicio țintă. Pozițiile de start variază, deci rulările nu pornesc identic.
 - **Ce s-a schimbat față de P1:**
   - trei roboți → doi (LUP-2 interceptează sau păzește, LUP-3 la fel), cum cere observația la P1;
   - senzorul de gard și detecția lidar sunt înlocuite de detecția emulată a unui intrus scriptat; urmărirea, IFF și alocarea rămân nodurile reale;
   - timpul maxim are un minim de 15 s, pentru că ETA-ul unui UGV apropiat este de câteva secunde;
   - anularea de către operator nu este măsurată în P2;
   - în alocator: angajarea se păstrează cel puțin 4 s și nu se mai predă după WARN/CONTACT (vezi mai sus);
-  - în alocator: avertizarea (WARN) pornește când UGV-ul ajunge la 3 m de intrus, din orice direcție, iar UGV-ul continuă spre punctul de blocare. Înainte, avertizarea venea abia în con: un UGV venit din lateral intra târziu în con, iar intrusul ajungea sub 1,5 m;
+  - în alocator: avertizarea (WARN) pornește când UGV-ul ajunge la 4,5 m de intrus (`warn_distance`), din orice direcție, iar UGV-ul continuă spre punctul de blocare. Sub 3 m, viteza UGV-ului este limitată la 0,8 m/s (`contact_speed`). Înainte, avertizarea venea abia în con, la 3 m. Între detecție și avertizare trece cam 1 s, timp în care UGV-ul și intrusul se apropie cu peste 3 m/s, așa că intrusul ajungea sub 1,5 m de UGV;
   - în Nav2: inflația hărții globale a crescut de la 0,55 m la 1,0 m. Traseul trecea prea aproape de colțurile clădirilor, controllerul tăia colțul la 2 m/s, iar UGV-ul rămânea lipit de clădire („Start occupied”, toate obiectivele abandonate).
 
 ## 2. Ce este simulat, emulat sau exclus
@@ -91,7 +91,7 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
 **Nominal:**
 - RViz: intrusul emulat (cilindru roșu, „INTRUDER (emulated)”) intră prin breșa de nord.
 - Ținta apare pe hartă (urmărirea), devine ostilă după aproximativ 2 s, iar unul dintre UGV primește INTERCEPT. Celălalt primește GUARD și merge în fața depozitului.
-- UGV-ul interceptor taie drumul intrusului. La 3 m de el, rolul devine WARN (avertizare), iar intrusul se oprește; UGV-ul se așază apoi în fața lui.
+- UGV-ul interceptor taie drumul intrusului. La 4,5 m de el, rolul devine WARN (avertizare), iar intrusul se oprește; UGV-ul se așază apoi în fața lui, încetinind sub 3 m.
 - În T2: `[i] OK | confirmat: da | ... | verificare <distanța UGV-intrus, m> | ok`.
 - Uneori ținta trece la celălalt UGV la începutul rulării („handed over”); coloana `robot` arată UGV-ul care a terminat interceptarea.
 - În CSV: `robot`, `paza`, `eta_s`, `contact_s` (de la ținta ostilă la poziția de blocare), `dist_intrus_m`, `in_con`, `oprit`, `min_intrus_depozit_m`.
