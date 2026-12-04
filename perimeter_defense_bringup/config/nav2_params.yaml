@@ -186,10 +186,13 @@ global_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 8.0
           obstacle_min_range: 0.0
+      # Wider than the local costmap: the planned path keeps about 1 m from the buildings.
+      # With 0.55 m the path ran close to the corners, the pure pursuit cut them at 2 m/s
+      # and a UGV got wedged against a building ("Start occupied", every goal aborted).
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.55
+        cost_scaling_factor: 2.5
+        inflation_radius: 1.0
       always_send_full_costmap: true
 
 planner_server:
