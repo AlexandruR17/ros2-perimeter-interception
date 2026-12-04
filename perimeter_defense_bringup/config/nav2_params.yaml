@@ -151,7 +151,9 @@ local_costmap:
           obstacle_max_range: 7.0
           obstacle_min_range: 0.0
         # perception:=emulated (P2 kit): the emulated intruder is an obstacle too, as the
-        # lidar would see a real person. No publisher in the other modes.
+        # lidar would see a real person. Local costmap only: the scan clears the cells he
+        # left (he is not in Gazebo); in the global costmap nothing would clear his trail.
+        # No publisher in the other modes.
         emulated_person:
           topic: /sim/emulated/intruder_obstacle
           data_type: "PointCloud2"
@@ -187,7 +189,7 @@ global_costmap:
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
-        observation_sources: scan emulated_person
+        observation_sources: scan
         scan:
           topic: scan
           data_type: "LaserScan"
@@ -198,18 +200,6 @@ global_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 8.0
           obstacle_min_range: 0.0
-        # perception:=emulated (P2 kit): the emulated intruder is an obstacle too, as the
-        # lidar would see a real person. No publisher in the other modes.
-        emulated_person:
-          topic: /sim/emulated/intruder_obstacle
-          data_type: "PointCloud2"
-          marking: true
-          clearing: false
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.5
-          obstacle_max_range: 100.0
-          obstacle_min_range: 0.0
-          observation_persistence: 0.5
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 4.0

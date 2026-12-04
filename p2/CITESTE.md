@@ -54,7 +54,7 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
 |---|---|---|---|
 | UGV-urile LUP-2, LUP-3 | Gazebo Harmonic, tracțiune diferențială, lidar 2D, Nav2 + AMCL pe harta bazei | zgomotul odometriei (`odom_noise`) | al treilea UGV, robotul de transport |
 | Baza FOB-3 | gardul, breșele, clădirile, depozitul (lumea și harta din `perimeter_defense_world`) | — | decorul exterior detaliat (`quality:=low`) |
-| Intrusul | — | `noduri/emulator.py`: traseu scriptat breșa de nord → depozit (A*, 1,3 m/s); publică poziția reală pe `/sim/emulated/intruder_pose` (doar pentru evaluare); este și obstacol pentru Nav2 (nor de puncte pe `/sim/emulated/intruder_obstacle`, sursă în ambele costmap-uri, cum l-ar vedea lidarul) și nu trece prin UGV-ul aflat în fața lui | actorul animat din Gazebo |
+| Intrusul | — | `noduri/emulator.py`: traseu scriptat breșa de nord → depozit (A*, 1,3 m/s); publică poziția reală pe `/sim/emulated/intruder_pose` (doar pentru evaluare); este și obstacol pentru Nav2 (nor de puncte pe `/sim/emulated/intruder_obstacle`, sursă în costmap-ul local, cum l-ar vedea lidarul) și nu trece prin UGV-ul aflat în fața lui | actorul animat din Gazebo |
 | Detecția persoanei | — | `noduri/emulator.py`: `/perimeter/detections` (`DetectionArray`, reperul `map`, 10 Hz, zgomot 0,10 m) | senzorul de gard, detectorul lidar |
 | Urmărirea, IFF, alocarea | nodurile reale `tracker`, `iff`, `interceptor_allocator` (contribuția mea) | — | — |
 | Reacția intrusului la avertizare | — | se oprește la o avertizare (`/fleet/alerts`, ROBOT_WARNING) emisă la sub 3 m de el, de un UGV aflat la sub 5 m | ocolirea |

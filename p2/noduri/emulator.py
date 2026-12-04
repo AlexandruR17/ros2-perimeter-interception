@@ -19,7 +19,7 @@ this node replaces both:
     that is within 5 m (/fleet/alerts);
   * he is a body: he does not walk through a UGV standing in his way (waits while a
     UGV is within 0.9 m ahead of him), and he is an obstacle for Nav2: a point cloud
-    on /sim/emulated/intruder_obstacle, an observation source of both costmaps (the
+    on /sim/emulated/intruder_obstacle, an observation source of the local costmap (the
     lidar would see a real person; the decision nodes never read it);
   * once the track is neutralized (/threats/neutralize: the hand-over to the
     personnel, step 7, emulated between runs) he is taken away: no detections.
