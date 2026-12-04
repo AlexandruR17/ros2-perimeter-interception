@@ -7,7 +7,7 @@ emulated intruder with emulated detection (noduri/emulator.py).
 
 The P1 contract of step 5, as code:
   preconditie()  the target is HOSTILE (or ALERT) and inside the fence; both UGVs
-                 localized (TF map -> lupN/base_link), radio link up (fresh
+                 localized (AMCL publishes map -> lupN/odom), radio link up (fresh
                  transponder fixes, role not SAFE), allocator alive (fresh roles)
   executa()      the request: interception mode (predictive or naive) on /c2/mode
                  for the target; the allocator then assigns the roles and sends
@@ -19,8 +19,8 @@ The P1 contract of step 5, as code:
                  decision nodes): the UGV is within 3 m of the intruder, inside the
                  45 deg cone towards his way to the depot, closer to the depot than
                  him (driving distance), at least 1.5 m from him, stopped
-                 (confirmed from /lupN/odom), and the depot stayed guarded by the
-                 other UGV. In the failure scenario: the reaction is measured
+                 (confirmed from /lupN/odom), and the depot stayed guarded (a UGV
+                 in the GUARD role) during the step. In the failure scenario: the reaction is measured
                  (track LOST, search role, depot guarded)
   pregateste()   closes the previous incident (hand-over emulated: the track is
                  neutralized; lost tracks closed by the operator, "CLOSE <id>") and
@@ -35,9 +35,8 @@ import numpy as np
 from nav_msgs.msg import OccupancyGrid, Odometry
 from geometry_msgs.msg import Pose, PoseStamped
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from rclpy.time import Time
 from std_msgs.msg import String, UInt32
-from tf2_ros import Buffer, TransformListener
+from tf2_msgs.msg import TFMessage
 
 from perimeter_defense.core.contain import heading_point, in_block_position
 from perimeter_defense.core.geodesic import GeodesicGrid
@@ -47,6 +46,7 @@ from saii4 import PasMasurat, Rezultat, ruleaza
 
 R = RoleAssignment
 ENGAGED = (R.INTERCEPT, R.WARN, R.CONTACT)
+ROLE_NAMES = {v: k for k, v in vars(R).items() if k.isupper() and isinstance(v, int)}
 THREAT = (Track.STATE_ALERT, Track.STATE_TRACKED, Track.STATE_LOST)
 
 
@@ -101,6 +101,9 @@ class Pas(PasMasurat):
         self.t_lost = None
         self.guard_seen = None            # the UGV seen guarding the depot during the step
         self.guard_missing = 0.0          # s without any guard during the step
+        self.t_exec = None                # start of executa(), for the role log
+        self.role_log = []                # role changes during the step: (s, robot, role)
+        self.amcl_t = {}                  # robot -> t of the last map -> robot/odom from AMCL
         self.min_depot = float('inf')     # m, closest the intruder came to the depot entrance
         self.grid = None
         self.tree = None
@@ -121,15 +124,25 @@ class Pas(PasMasurat):
         self.mode_pub = self.create_publisher(String, '/c2/mode', 10)
         self.ack_pub = self.create_publisher(String, '/c2/ack', 10)
         self.neutralize_pub = self.create_publisher(UInt32, '/threats/neutralize', 10)
-        self.tf = Buffer()
-        self.tf_listener = TransformListener(self.tf, self)
+        # Localization: AMCL publishes map -> lupN/odom. Read from /tf directly, without a
+        # tf2 buffer (a buffer warns TF_OLD_DATA on every frame after a simulation restart).
+        self.create_subscription(TFMessage, '/tf', self.on_tf, 100)
 
     def g(self, name):
         return self.get_parameter(name).value
 
     # -- inputs -------------------------------------------------------------
     def on_role(self, m):
+        old = self.roles.get(m.robot)
         self.roles[m.robot] = (m.role, int(m.track_id), m.eta, (m.goal.x, m.goal.y), self.secunde())
+        if self.t_exec is not None and (old is None or old[0] != m.role):
+            self.role_log.append((round(self.secunde() - self.t_exec, 1), m.robot,
+                                  ROLE_NAMES.get(m.role, str(m.role))))
+
+    def on_tf(self, m):
+        for t in m.transforms:
+            if t.header.frame_id == 'map' and t.child_frame_id.endswith('/odom'):
+                self.amcl_t[t.child_frame_id[:-len('/odom')]] = self.secunde()
 
     def on_tracks(self, m):
         self.tracks = {int(t.id): t for t in m.tracks}
@@ -186,8 +199,8 @@ class Pas(PasMasurat):
     def fresh_intruder(self):
         return self.intruder if self.proaspat(self.intruder_t, self.g('vechime_max_s')) else None
 
-    def guard(self, engaged):
-        """The other UGV that guards the depot (role GUARD), or None."""
+    def guard(self, engaged=None):
+        """A UGV (other than `engaged`) that guards the depot (role GUARD), or None."""
         for r in self.robots:
             if r != engaged and (self.role(r) or (None,))[0] == R.GUARD:
                 return r
@@ -201,11 +214,7 @@ class Pas(PasMasurat):
         return None
 
     def localized(self, r):
-        try:
-            self.tf.lookup_transform('map', f'{r}/base_link', Time())
-            return True
-        except Exception:
-            return False
+        return self.proaspat(self.amcl_t.get(r), 3.0)
 
     def block_check(self, r):
         """(in position, distance to the intruder, in cone, intruder-depot m) on true positions."""
@@ -233,6 +242,7 @@ class Pas(PasMasurat):
         self.seen_ids.clear()
         self.engaged, self.t_hidden, self.t_lost = None, None, None
         self.guard_seen, self.guard_missing, self.min_depot = None, 0.0, float('inf')
+        self.t_exec, self.role_log = None, []
 
         def ready():
             roles = [self.role(r) for r in self.robots]
@@ -257,7 +267,7 @@ class Pas(PasMasurat):
             if not self.proaspat(self.fix_t.get(callsign(r)), 3.0):
                 return False, f'{r}: no radio fix for 3 s'
             if not self.localized(r):
-                return False, f'{r}: not localized (no TF map -> {r}/base_link)'
+                return False, f'{r}: not localized (no map -> {r}/odom from AMCL for 3 s)'
         self.target = None
 
         def hostile():
@@ -278,6 +288,8 @@ class Pas(PasMasurat):
         if not self.asteapta_conditie(lambda: self.engaged_robot() is not None, self.g('asteptare_alocare_s')):
             return Rezultat('RESPINS', f'no UGV engaged within {self.g("asteptare_alocare_s")} s')
         r = self.engaged_robot()
+        self.t_exec = self.secunde()
+        self.role_log = [(0.0, o, ROLE_NAMES.get((self.role(o) or (-1,))[0], '?')) for o in self.robots]
         self.engaged, self.viteza, self.t_viteza = r, None, None
         eta = self.roles[r][2]
         t_max = min(self.g('timp_max_s'), max(self.g('timp_min_s'), 2.0 * eta))
@@ -289,7 +301,7 @@ class Pas(PasMasurat):
         while self.secunde() - t0 <= t_max:
             self.asteapta(0.1)
             now = self.secunde()
-            g = self.guard(r)
+            g = self.guard()                              # any UGV on GUARD: the depot is guarded
             if g:
                 self.guard_seen = g
             elif now - t0 > 3.0:                          # 3 s for the roles to settle
@@ -349,8 +361,12 @@ class Pas(PasMasurat):
         if d < self.g('min_m') - 0.3:
             return False, round(d, 2), f'closer than {self.g("min_m")} m to the intruder'
         if not self.proprii['paza_ok']:
-            return False, round(d, 2), 'depot not guarded during the step'
+            return False, round(d, 2), (f'depot not guarded for {self.guard_missing:.1f} s during the step '
+                                        f'(roles: {self.roles_text()})')
         return True, round(d, 2), 'ok'
+
+    def roles_text(self):
+        return ', '.join(f'{t} s {r} {n}' for t, r, n in self.role_log[:12])
 
     def reaction_to_loss(self, r):
         """Failure scenario: the reaction of P1 is measured (LOST, search, depot guarded)."""
@@ -359,7 +375,7 @@ class Pas(PasMasurat):
         guard_ok = [True]
 
         def searching():
-            if self.guard(r) is None:
+            if self.guard() is None:
                 guard_ok[0] = False
             v = self.role(r)
             return v is not None and v[0] == R.SEARCH
@@ -377,7 +393,7 @@ class Pas(PasMasurat):
         # Safe state of the contract (P1): the depot stays guarded, no UGV closer than
         # 1.5 m to a person; the allocator does it, this step checks that it happened.
         self.get_logger().error(f'SAFE STATE required: {motiv}')
-        guard = self.guard(self.engaged)
+        guard = self.guard()
         him = self.fresh_intruder() if self.intruder_state != 'removed' else None
         close = [r for r in self.robots if him is not None and self.fresh_truth(r) is not None
                  and math.dist(self.fresh_truth(r), him) < self.g('min_m') - 0.3]

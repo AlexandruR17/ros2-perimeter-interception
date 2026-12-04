@@ -15,7 +15,7 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
 
 - **Precondiții (`preconditie`):**
   - ținta este OSTILĂ sau ALERTĂ, în interiorul gardului;
-  - ambii UGV sunt localizați (există TF `map -> lupN/base_link`);
+  - ambii UGV sunt localizați (AMCL publică `map -> lupN/odom` pe `/tf`, cel mult 3 s vechime);
   - legătura radio este activă: fixuri proaspete pe `/fleet/transponders`, iar rolul nu este SAFE;
   - alocatorul rulează (roluri proaspete pe `/fleet/roles`).
 - **Cererea și parametrii (`executa`):**
@@ -34,7 +34,7 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
   - este mai aproape de depozit decât intrusul, pe distanța reală de deplasare pe hartă;
   - este la cel puțin 1,5 m de intrus (cu toleranța Nav2 de 0,3 m);
   - oprirea este confirmată din `/lupN/odom` (sub 0,05 m/s, mesaj recent);
-  - celălalt UGV a păzit depozitul (rolul GUARD) pe toată durata pasului.
+  - depozitul a fost păzit (un UGV în rolul GUARD) pe toată durata pasului; dacă nu, motivul arată câte secunde a lipsit paza și schimbările de rol.
 
   Pozițiile reale vin din Gazebo pentru UGV-uri (`/sim/ground_truth/lupN/pose`) și din scriptul intrusului.
   Le folosește doar această verificare, nu și nodurile de decizie (testul `test_no_ground_truth.py` din pachet verifică asta).
@@ -93,7 +93,7 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
 **Eșec** (scenariul de eșec din P1, „intrus pierdut din urmărire”):
 - La 6,5 s de la începutul rulării, emulatorul scrie „ESEC INJECTAT”. Intrusul se ascunde lângă atelier (cilindru gri, „hidden”) și nu mai este detectat.
 - După 1,5 s fără detecție, ținta trece în PIERDUT, iar pasul se încheie cu `PIERDUT`.
-- Interceptorul continuă spre poziția prezisă și, după ștergerea țintei, primește rolul SEARCH. Celălalt UGV rămâne la pază.
+- Interceptorul primește imediat rolul SEARCH și merge spre poziția prezisă a intrusului. Celălalt UGV rămâne la pază.
 - În T2: `PIERDUT | confirmat: nu | ... | target lost: LOST x s after the last detection, search y s after LOST, depot guarded: yes`, urmat de „safe state confirmed: depot guarded by …”.
 - În CSV: `pierdut_s`, `cautare_s`, `paza_ok`.
 
@@ -121,7 +121,7 @@ Coloanele proprii:
 ## 6. Limite și ce urmează în P3
 
 - Detecția și identificarea intrusului sunt emulate: detecția este perfectă cât timp intrusul este „vizibil”, fără ocluzii reale și fără alarme false. Detectorul lidar și senzorul de gard există în proiect (`perception:=lidar`), dar nu sunt măsurate aici.
-- Rolul SEARCH apare abia după ștergerea țintei (8 s în PIERDUT). Până atunci, interceptorul merge spre poziția prezisă a țintei pierdute. Față de criteriul din P1 („căutarea pornește în cel mult 2 s”), starea PIERDUT apare la 1,5 s, dar rolul explicit de căutare vine mai târziu. În P3 căutarea va porni direct din starea PIERDUT.
+- Căutarea merge doar spre poziția prezisă a intrusului (predicția din momentul pierderii); nu există încă o căutare sistematică a zonei (în spatele clădirilor). În P3: căutarea pe sectoare, cu ambii UGV dacă depozitul rămâne acoperit.
 - Predarea către personal (pasul 7) și confirmarea operatorului sunt emulate între rulări; anularea de către operator nu este măsurată.
 - În P3: misiunea întreagă, cu pașii 1-8, comparația predictiv-naiv pe cel puțin 10 rulări per configurație, soldatul GIR-1 și ocolirea la avertizare.
 
