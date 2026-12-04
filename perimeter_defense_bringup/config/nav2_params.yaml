@@ -115,7 +115,7 @@ controller_server:
       use_fixed_curvature_lookahead: false
       curvature_lookahead_dist: 1.0
       use_rotate_to_heading: true
-      rotate_to_heading_min_angle: 0.785
+      rotate_to_heading_min_angle: 1.57      # rad: spin in place only for a goal behind; otherwise turn while driving
       allow_reversing: false
       max_angular_accel: 4.0
       max_robot_pose_search_dist: 10.0

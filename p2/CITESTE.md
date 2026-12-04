@@ -28,6 +28,8 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
   - intrusul la sub 2 m de intrarea depozitului;
   - legătura radio pierdută (rol SAFE);
   - lipsa datelor de la urmărire.
+
+  Dacă alocatorul predă ținta celuilalt UGV (acela ajunge mai repede), pasul îl urmărește pe UGV-ul angajat acum și scrie „target T… handed over: lupX -> lupY”. Alocatorul păstrează o angajare nouă cel puțin 4 s (`role_min_hold`), iar după WARN/CONTACT nu mai predă ținta deloc. Fără aceste reguli, ținta trecea de la un UGV la altul când aveau ETA apropiate și niciunul nu ajungea la timp.
 - **Condiția de succes (`verifica`, verificarea proprie):** rezultatul Nav2 nu ajunge. Pasul se încheie când UGV-ul e în poziție pe pozițiile reale și alocatorul a trecut la WARN/CONTACT (avertizează și păstrează distanța minimă). Se confirmă doar dacă, pe pozițiile reale, sunt îndeplinite toate condițiile de mai jos:
   - UGV-ul este la cel mult 3 m de intrus;
   - este în conul de 45° spre drumul intrusului către depozit;
@@ -46,7 +48,8 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
   - trei roboți → doi (LUP-2 interceptează sau păzește, LUP-3 la fel), cum cere observația la P1;
   - senzorul de gard și detecția lidar sunt înlocuite de detecția emulată a unui intrus scriptat; urmărirea, IFF și alocarea rămân nodurile reale;
   - timpul maxim are un minim de 15 s, pentru că ETA-ul unui UGV apropiat este de câteva secunde;
-  - anularea de către operator nu este măsurată în P2.
+  - anularea de către operator nu este măsurată în P2;
+  - în alocator: angajarea se păstrează cel puțin 4 s și nu se mai predă după WARN/CONTACT (vezi mai sus).
 
 ## 2. Ce este simulat, emulat sau exclus
 
@@ -88,6 +91,7 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
 - Ținta apare pe hartă (urmărirea), devine ostilă după aproximativ 2 s, iar unul dintre UGV primește INTERCEPT. Celălalt primește GUARD și merge în fața depozitului.
 - UGV-ul interceptor taie drumul intrusului. Când ajunge în fața lui, rolul devine WARN (avertizare), iar intrusul se oprește.
 - În T2: `[i] OK | confirmat: da | ... | verificare <distanța UGV-intrus, m> | ok`.
+- Uneori ținta trece la celălalt UGV la începutul rulării („handed over”); coloana `robot` arată UGV-ul care a terminat interceptarea.
 - În CSV: `robot`, `paza`, `eta_s`, `contact_s` (de la ținta ostilă la poziția de blocare), `dist_intrus_m`, `in_con`, `oprit`, `min_intrus_depozit_m`.
 
 **Eșec** (scenariul de eșec din P1, „intrus pierdut din urmărire”):

@@ -83,6 +83,7 @@ interceptor_allocator:
     search_lead: 2.0          # s, SEARCH goes to the prediction of a LOST track this far ahead
     role_switch_abs: 1.0      # s, roles change only if the new assignment is better by more than
     role_switch_rel: 0.15     #   max(role_switch_abs, role_switch_rel * cost)
+    role_min_hold: 4.0        # s, a new engagement is kept at least this long (no swap unless a fallback)
     infeasible_penalty: 30.0  # s added to the cost of a robot that cannot intercept in time
     # P1 mission: the UGV never captures, it blocks, warns and keeps contact
     # until a soldier takes over (engagement: capture = the earlier behaviour).

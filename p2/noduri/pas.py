@@ -249,7 +249,20 @@ class Pas(PasMasurat):
         self.guard_seen, self.guard_missing, self.min_depot = None, 0.0, float('inf')
         self.t_exec, self.role_log = None, []
 
+        closed = {}
+
+        def close_leftovers():
+            # A lost track of an earlier run (also of an earlier process) keeps a UGV on
+            # SEARCH / GUARD until the operator closes it: close the id the role carries.
+            for r in self.robots:
+                v = self.role(r)
+                if v and v[0] in (R.SEARCH, R.GUARD) and v[1] and \
+                        self.secunde() - closed.get(v[1], -1e9) > 1.0:
+                    closed[v[1]] = self.secunde()
+                    self.ack_pub.publish(String(data=f'CLOSE {v[1]}'))
+
         def ready():
+            close_leftovers()
             roles = [self.role(r) for r in self.robots]
             return (self.tree is not None and self.proaspat(self.t_tracks, 2.0) and not self.old_tracks()
                     and all(v is not None and v[0] == R.PATROL for v in roles))
@@ -307,14 +320,22 @@ class Pas(PasMasurat):
             self.asteapta(0.1)
             now = self.secunde()
             g = self.guard()                              # any UGV on GUARD: the depot is guarded
-            if g and self.guard_seen is None:
-                self.guard_seen = g                       # the UGV that took the guard
+            if g:
+                if self.guard_seen is None:
+                    self.guard_seen = g                   # the UGV that took the guard
             elif now - t0 > 3.0:                          # 3 s for the roles to settle
                 self.guard_missing += now - last
             last = now
             him = self.fresh_intruder()
             if him is not None:
                 self.min_depot = min(self.min_depot, math.dist(him, self.depot))
+            other = self.engaged_robot(self.proprii['tinta'])
+            if other and other != r:
+                # The allocator handed the target over (the other UGV got there sooner):
+                # the step follows the UGV engaged now, the role log records the handover.
+                self.get_logger().info(f'target T{self.proprii["tinta"]} handed over: {r} -> {other}')
+                r = self.engaged = other
+                self.proprii['robot'] = r
             why = self.cancel_reason(r)
             if why:
                 return Rezultat(why[0], why[1])

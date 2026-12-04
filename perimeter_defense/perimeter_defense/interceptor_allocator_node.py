@@ -98,6 +98,7 @@ link seen from the robots.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -214,6 +215,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('search_lead', 2.0)          # s ahead on the prediction of a LOST track
         self.declare_parameter('role_switch_abs', 1.0)      # s, hysteresis of the role assignment
         self.declare_parameter('role_switch_rel', 0.15)
+        self.declare_parameter('role_min_hold', 4.0)        # s, an engagement is kept at least this long
         self.declare_parameter('infeasible_penalty', 30.0)  # s added when a robot cannot intercept
         # contain mode (P1 mission)
         self.declare_parameter('engagement', 'contain')     # contain (never captures) or capture
@@ -268,6 +270,8 @@ class InterceptorAllocatorNode(Node):
         self.own_robot_radius = float(self.get_parameter('own_robot_radius').value)
         self.own_robot_dv = float(self.get_parameter('own_robot_speed_diff').value)
         self.search_lead = float(self.get_parameter('search_lead').value)
+        self.role_min_hold = float(self.get_parameter('role_min_hold').value)
+        self.engage_hold_until = -math.inf
         self.role_params = roles.RoleParams(
             switch_abs=float(self.get_parameter('role_switch_abs').value),
             switch_rel=float(self.get_parameter('role_switch_rel').value),
@@ -810,8 +814,19 @@ class InterceptorAllocatorNode(Node):
             return self.driving_distance(self.robots[name], guard_goal) / self.planning_speed
 
         previous = {r.name: (r.task, r.track_id if r.task == roles.ENGAGE else 0) for r in free if r.task}
+        params = self.role_params
+        now = self.now_s()
+        contact = any(r.task == roles.ENGAGE and r.role in (RoleAssignment.WARN, RoleAssignment.CONTACT)
+                      for r in free)
+        fell_back = any(now < r.fallback_until for r in free)
+        if contact or (now < self.engage_hold_until and not fell_back):
+            # A UGV already stands in front of its intruder (a swap would walk both across the
+            # intruder's path), or the engagement was just given: keep the roles while they stay
+            # valid. The ETA estimate flips near the feasibility limit; without this hold the
+            # target bounced between two UGVs with similar ETAs and neither arrived.
+            params = dataclasses.replace(params, switch_abs=float('inf'))
         plan = roles.allocate([r.name for r in free], infos, engage_time, guard_time,
-                              self.mode, previous, self.role_params)
+                              self.mode, previous, params)
 
         busy = set(engaged)
         lost = self.lost_guard_goal() if not targets else None
@@ -842,6 +857,8 @@ class InterceptorAllocatorNode(Node):
             if task != r.task or (task == roles.ENGAGE and tid != r.track_id):
                 self.get_logger().warn(f'{r.name}: {task} T{tid or lead.id}')
                 r.goal = None
+                if task == roles.ENGAGE:
+                    self.engage_hold_until = now + self.role_min_hold
             r.task = task
             if task == roles.ENGAGE:
                 if tid != r.track_id:
