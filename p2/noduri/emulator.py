@@ -25,8 +25,9 @@ this node replaces both:
     personnel, step 7, emulated between runs) he is taken away: no detections.
 
 Injected failure (scenario "esec", P1 failure scenario "intruder lost from
-tracking"): after ESEC_DUPA_S he hides behind the buildings (west of the
-workshop, next to the hangar) and stays there: no more detections.
+tracking"): after ESEC_DUPA_S, or earlier when a UGV gets within 5 m of him
+(after 3 s of walking), he hides behind the buildings (west of the workshop,
+next to the hangar) and stays there: no more detections.
 
 Evaluation only (never used by the decision nodes): the true position on
 /sim/emulated/intruder_pose (PoseStamped) and the script state on
@@ -61,6 +62,9 @@ class Emulator(EmulatorBaza):
         p('target_radius', 0.9)            # m, he stops at the depot entrance
         p('warn_radius', 3.0)              # m, the warning must be issued this close to him
         p('robot_radius', 5.0)             # m, the warning UGV must be this close
+        p('hide_robot_m', 5.0)             # m, failure run: he hides when a UGV gets this close
+        p('hide_after_s', 3.0)             # ... but only after walking this long (target hostile, engaged)
+        self.esec_run = False
         g = lambda n: self.get_parameter(n).value   # noqa: E731
         self.robots = list(g('robots'))
         layout = load_layout()
@@ -98,6 +102,7 @@ class Emulator(EmulatorBaza):
     # -- run control --------------------------------------------------------
     def _cb_rulare(self, msg):
         super()._cb_rulare(msg)            # failure timer of the kit
+        self.esec_run = self._t_esec is not None
         self.state, self.s, self.pos = 'waiting', 0.0, self.path[0]
         self.t_start = self.now() + float(self.get_parameter('start_delay').value)
         self.t_last = None
@@ -131,6 +136,13 @@ class Emulator(EmulatorBaza):
         now = self.now()
         if self.in_esec and self.state in VISIBLE:
             self.set_state('hidden')       # behind the buildings: no sensor sees him
+        elif self.esec_run and self.state == 'walking' and self.t_start is not None and \
+                now - self.t_start >= self.get_parameter('hide_after_s').value and \
+                self.nearest_robot() <= self.get_parameter('hide_robot_m').value:
+            # A UGV close to him interrupts the failure: a UGV patrolling near the breach
+            # reaches him before ESEC_DUPA_S. He sees it coming and hides at once.
+            self.get_logger().warn('ESEC INJECTAT (UGV approaching)')
+            self.set_state('hidden')
         if self.state == 'waiting' and now >= self.t_start:
             self.set_state('walking')
             self.t_last = now
@@ -150,6 +162,9 @@ class Emulator(EmulatorBaza):
             self.truth_pub.publish(truth)
         self.state_pub.publish(String(data=self.state))
         self.publish_marker(stamp)
+
+    def nearest_robot(self):
+        return min((math.dist(p, self.pos) for p in self.robot_pos.values()), default=math.inf)
 
     def blocked(self):
         """A UGV stands within 0.9 m ahead of him: he cannot walk through it."""
