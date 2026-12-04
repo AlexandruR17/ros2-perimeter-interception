@@ -18,7 +18,7 @@ import random
 from typing import List, Optional
 
 from perimeter_defense_world.geometry import BaseLayout, Rect, Segment, load_layout
-from perimeter_defense_world.textures import write_textures
+from perimeter_defense_world.textures import TEXTURE_KINDS, write_textures
 
 # Visual flag of the chain-link panel. The robot lidar uses
 # visibility_mask = 0xFFFFFFFD, so it ignores visuals with only this bit set.
@@ -48,14 +48,20 @@ DOOR_NORTH = ('bunker', 'detention')
 
 
 def _material(texture: Optional[str], color: str = '1 1 1 1', roughness: float = 0.9,
-              transparency: float = 0.0) -> str:
+              transparency: float = 0.0, metalness: float = 0.0, specular: float = 0.05) -> str:
+    """Material; a texture of TEXTURE_KINDS also gets its normal map (<kind>_n.png)."""
     pbr = ''
     if texture:
-        pbr = (f'<pbr><metal><albedo_map>{TEXTURE_URI}/{texture}.png</albedo_map>'
-               f'<roughness>{roughness}</roughness><metalness>0.0</metalness></metal></pbr>')
+        normal = (f'<normal_map>{TEXTURE_URI}/{texture}_n.png</normal_map>'
+                  if texture in TEXTURE_KINDS else '')
+        pbr = (f'<pbr><metal><albedo_map>{TEXTURE_URI}/{texture}.png</albedo_map>{normal}'
+               f'<roughness>{roughness}</roughness><metalness>{metalness}</metalness></metal></pbr>')
+    elif metalness > 0.0 or roughness != 0.9:
+        pbr = (f'<pbr><metal><roughness>{roughness}</roughness>'
+               f'<metalness>{metalness}</metalness></metal></pbr>')
     return (f'<transparency>{transparency}</transparency>' if transparency > 0 else '') + (
         f'<material><ambient>{color}</ambient><diffuse>{color}</diffuse>'
-        f'<specular>0.05 0.05 0.05 1</specular>{pbr}</material>')
+        f'<specular>{specular} {specular} {specular} 1</specular>{pbr}</material>')
 
 
 def _box_link(name: str, pose: str, size: str, material: str, collision: bool = True,
@@ -93,7 +99,7 @@ def _gable_roof(sx: float, sy: float, wall_h: float, texture: str, wall_texture:
     return ''.join(parts)
 
 
-def building_model(b: Rect) -> str:
+def building_model(b: Rect, details: bool = True) -> str:
     (cx, cy), (sx, sy) = b.center, b.size
     tex = BUILDING_TEXTURE.get(b.kind, 'concrete')
     parts: List[str] = []
@@ -136,8 +142,149 @@ def building_model(b: Rect) -> str:
                     parts.append(_box_link(
                         f'window_{side}_{k}', f'{side * (sx / 2 + 0.02):.3f} {k * sy / 4:.3f} 2.0 0 0 0',
                         '0.04 0.7 0.5', _material(None, '0.08 0.08 0.08 1'), collision=False))
+        if details:
+            parts.append(facade_details(b))
     return (f'<model name="{b.name}"><static>true</static><pose>{cx:.3f} {cy:.3f} 0 0 0 0</pose>'
             f'<link name="link">{"".join(parts)}</link></model>')
+
+
+# -- facade details ----------------------------------------------------------
+#
+# Windows, sills, door frames and canopies, wall air conditioners, parapets and
+# roof units. All of them are visual only (no collision) and either above the
+# lidar plane (0.85 m) or at most a few centimetres proud of the wall, so the
+# lidar scans, the occupancy map and the localization are unchanged.
+
+LIDAR_CLEAR_Z = 1.05      # m, lowest point of anything more than 5 cm off a wall
+WINDOW_KINDS = ('plaster_cream', 'plaster_ochre', 'concrete')
+GLASS = _material(None, '0.10 0.13 0.16 1', roughness=0.08, metalness=0.6, specular=0.8)
+FRAME = {'plaster_cream': '0.92 0.92 0.88 1', 'plaster_ochre': '0.36 0.30 0.24 1',
+         'concrete': '0.30 0.32 0.30 1', 'metal': '0.30 0.32 0.30 1'}
+
+
+def _faces(sx: float, sy: float):
+    """(name, face length, outward normal (nx, ny), along (ax, ay), half depth) of the 4 walls."""
+    return [('s', sx, (0, -1), (1, 0), sy / 2), ('n', sx, (0, 1), (1, 0), sy / 2),
+            ('w', sy, (-1, 0), (0, 1), sx / 2), ('e', sy, (1, 0), (0, 1), sx / 2)]
+
+
+def _on_face(face, u: float, out: float, z: float) -> str:
+    """Pose of a point u along a face, out metres off it, at height z."""
+    _, _, (nx, ny), (ax, ay), half = face
+    return f'{ax * u + nx * (half + out):.3f} {ay * u + ny * (half + out):.3f} {z:.3f} 0 0 0'
+
+
+def _face_box(face, u: float, out: float, z: float, width: float, depth: float, height: float) -> str:
+    """Box size for a face: width along the face, depth off the face."""
+    _, _, (nx, _), _, _ = face
+    return f'{depth:.3f} {width:.3f} {height:.3f}' if nx else f'{width:.3f} {depth:.3f} {height:.3f}'
+
+
+def _window(face, tag: str, u: float, z0: float, w: float, h: float, frame: str) -> List[str]:
+    """Glass set 4 cm back in a frame with a mullion, and a sill below."""
+    fm = _material(None, frame, roughness=0.5)
+    z = z0 + h / 2
+    parts = [_box_link(f'{tag}_glass', _on_face(face, u, 0.01, z), _face_box(face, u, 0, 0, w, 0.02, h),
+                       GLASS, collision=False)]
+    bar = 0.07
+    for k, (du, dz, bw, bh) in enumerate(((0, h / 2, w + bar, bar), (0, -h / 2, w + bar, bar),
+                                          (-w / 2, 0, bar, h), (w / 2, 0, bar, h), (0, 0, 0.05, h))):
+        parts.append(_box_link(f'{tag}_f{k}', _on_face(face, u + du, 0.03, z + dz),
+                               _face_box(face, 0, 0, 0, bw, 0.06, bh), fm, collision=False))
+    parts.append(_box_link(f'{tag}_sill', _on_face(face, u, 0.06, z0 - 0.05),
+                           _face_box(face, 0, 0, 0, w + 0.2, 0.12, 0.05),
+                           _material(None, '0.62 0.62 0.6 1'), collision=False))
+    return parts
+
+
+def _window_positions(length: float, door: bool, spacing: float = 2.3) -> List[float]:
+    """Window centres along a face (0 = middle); a door face keeps its middle free."""
+    if not door:
+        n = int((length - 1.0) // spacing)
+        return [(i - (n - 1) / 2) * spacing for i in range(n)]
+    # One row of windows on each side of the door (door 1.6 m wide).
+    inner, outer = 1.6, length / 2 - 0.7
+    n = int((outer - inner) // spacing) + 1 if outer >= inner else 0
+    side = [inner + (outer - inner) / 2] if n == 1 else [inner + i * spacing for i in range(n)]
+    return sorted([-u for u in side] + side)
+
+
+def facade_details(b: Rect) -> str:
+    (sx, sy), h = b.size, b.height
+    door_face = 'n' if b.kind in DOOR_NORTH else 's'
+    parts: List[str] = []
+    faces = _faces(sx, sy)
+    if b.kind in WINDOW_KINDS and b.kind != 'detention':
+        w, wh = 1.0, min(1.2, h - LIDAR_CLEAR_Z - 0.9)
+        for face in faces:
+            name, length = face[0], face[1]
+            for i, u in enumerate(_window_positions(length, name == door_face)):
+                parts += _window(face, f'win_{name}{i}', u, LIDAR_CLEAR_Z + 0.15, w, wh, FRAME[b.kind])
+    if b.kind == 'metal':
+        # Workshop: a strip of high windows on the long faces.
+        for face in faces:
+            if face[1] >= 5.0:
+                parts += _window(face, f'strip_{face[0]}', 0.0, h - 1.0, face[1] - 1.6, 0.5, FRAME['metal'])
+    if b.kind in WINDOW_KINDS + ('metal', 'detention'):
+        # Door frame and a canopy over the door.
+        face = next(f for f in faces if f[0] == door_face)
+        fm = _material(None, '0.22 0.22 0.22 1', roughness=0.5)
+        for k, (du, dz, bw, bh) in enumerate(((-0.85, 1.12, 0.1, 2.25), (0.85, 1.12, 0.1, 2.25),
+                                              (0.0, 2.27, 1.8, 0.1))):
+            parts.append(_box_link(f'door_f{k}', _on_face(face, du, 0.04, dz),
+                                   _face_box(face, 0, 0, 0, bw, 0.08, bh), fm, collision=False))
+        if h >= 2.9:
+            parts.append(_box_link('canopy', _on_face(face, 0.0, 0.45, 2.62),
+                                   _face_box(face, 0, 0, 0, 2.4, 0.9, 0.08),
+                                   _material('metal', '0.8 0.8 0.8 1'), collision=False))
+    if b.kind in ('plaster_cream', 'plaster_ochre', 'concrete'):
+        # Split air conditioner on the east wall, with its fan.
+        face = next(f for f in faces if f[0] == 'e')
+        u = face[1] / 2 - 1.0
+        parts.append(_box_link('ac_unit', _on_face(face, u, 0.17, LIDAR_CLEAR_Z + 0.35),
+                               _face_box(face, 0, 0, 0, 0.8, 0.3, 0.55),
+                               _material(None, '0.85 0.85 0.82 1', roughness=0.4), collision=False))
+        nx = face[2][0]
+        xyz = ' '.join(_on_face(face, u + 0.12, 0.33, LIDAR_CLEAR_Z + 0.35).split()[:3])
+        rot = '0 1.5708 0' if nx else '1.5708 0 0'      # fan disc facing out of the wall
+        parts.append(
+            f'<visual name="ac_fan"><pose>{xyz} {rot}</pose>'
+            '<geometry><cylinder><radius>0.18</radius><length>0.01</length></cylinder></geometry>'
+            f'{_material(None, "0.12 0.12 0.12 1")}</visual>')
+    if b.kind not in GABLE_ROOF and b.kind != 'hangar_arch' and not b.kind.startswith('container'):
+        # Parapet around the flat roof and a roof unit.
+        top = h + 0.12
+        for k, (px, py, ex, ey) in enumerate(((0, sy / 2 + 0.05, sx + 0.2, 0.12), (0, -sy / 2 - 0.05, sx + 0.2, 0.12),
+                                              (sx / 2 + 0.05, 0, 0.12, sy + 0.2), (-sx / 2 - 0.05, 0, 0.12, sy + 0.2))):
+            parts.append(_box_link(f'parapet{k}', f'{px:.3f} {py:.3f} {top + 0.15:.3f} 0 0 0',
+                                   f'{ex:.3f} {ey:.3f} 0.3', _material(BUILDING_TEXTURE.get(b.kind, 'concrete')),
+                                   collision=False))
+        if b.kind != 'bunker':
+            parts.append(_box_link('roof_unit', f'{sx / 4:.3f} {-sy / 6:.3f} {top + 0.35:.3f} 0 0 0',
+                                   '1.2 0.8 0.7', _material('metal', '0.85 0.85 0.85 1'), collision=False))
+            parts.append(
+                f'<visual name="roof_vent"><pose>{-sx / 4:.3f} {sy / 6:.3f} {top + 0.4:.3f} 0 0 0</pose>'
+                '<geometry><cylinder><radius>0.15</radius><length>0.8</length></cylinder></geometry>'
+                f'{_material(None, "0.55 0.56 0.55 1", roughness=0.4, metalness=0.5)}</visual>')
+    if b.kind.startswith('container'):
+        # Door end: four locking bars on the west short face (2 cm proud).
+        face = next(f for f in faces if f[0] == ('w' if sx < sy else 's'))
+        for k, du in enumerate((-0.75, -0.3, 0.3, 0.75)):
+            pose = _on_face(face, du, 0.02, h / 2)
+            parts.append(f'<visual name="lock_bar{k}"><pose>{pose}</pose><geometry><cylinder>'
+                         f'<radius>0.02</radius><length>{h - 0.3:.3f}</length></cylinder></geometry>'
+                         f'{_material(None, "0.25 0.25 0.22 1", roughness=0.5, metalness=0.6)}</visual>')
+    if b.name == 'command':
+        # Radio mast with two whip antennas on the roof.
+        parts.append(f'<visual name="mast"><pose>{sx / 2 - 0.6:.3f} {sy / 2 - 0.6:.3f} {h + 2.0:.3f} 0 0 0</pose>'
+                     '<geometry><cylinder><radius>0.05</radius><length>4.0</length></cylinder></geometry>'
+                     f'{_material(None, "0.7 0.7 0.7 1", roughness=0.4, metalness=0.7)}</visual>')
+        for k, dx in enumerate((-0.4, 0.4)):
+            parts.append(f'<visual name="whip{k}"><pose>{sx / 2 - 0.6 + dx:.3f} {sy / 2 - 0.6:.3f} '
+                         f'{h + 4.2:.3f} 0 0 0</pose><geometry><cylinder><radius>0.012</radius>'
+                         '<length>1.6</length></cylinder></geometry>'
+                         f'{_material(None, "0.1 0.1 0.1 1")}</visual>')
+    return ''.join(parts)
 
 
 def prop_model(p: Rect) -> str:
@@ -410,7 +557,7 @@ def world_sdf(layout: BaseLayout, night: bool = False, name: str = 'fob3', lite:
     fence (more than half of the visuals) for laptops with integrated or
     software rendering; sensors, collisions and physics are identical."""
     models = [ground_model(layout), fence_model(layout)]
-    models += [building_model(b) for b in layout.buildings]
+    models += [building_model(b, details=not lite) for b in layout.buildings]
     models += [prop_model(p) for p in layout.props]
     models += [breach_sensor_model(layout, br) for br in layout.breaches]
     models += beacon_models(layout)

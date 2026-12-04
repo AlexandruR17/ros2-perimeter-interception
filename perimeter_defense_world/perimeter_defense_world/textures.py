@@ -203,91 +203,252 @@ def ground_texture(layout: BaseLayout, px_per_m: float, seed: int = 7) -> Image.
     return img.filter(ImageFilter.SMOOTH)
 
 
-def wall_texture(kind: str, size: int = 512, seed: int = 11) -> Image.Image:
-    rng = np.random.default_rng(seed + sum(ord(c) for c in kind))
+# -- wall and prop textures --------------------------------------------------
+#
+# Each kind is an albedo image plus a height map in [0, 1]; the height map is
+# turned into a tangent space normal map (<kind>_n.png), so the relief
+# (corrugation, joints, tiles, bags) catches the light in Gazebo. Weathering
+# (rain streaks from the top, splash dirt at the bottom, rust) is baked into
+# the albedo. A texture covers a whole face of a box, whatever its size.
+
+WALL_SIZE = 768
+NORMAL_SIZE = 384
+
+
+def _streaks(h: int, w: int, rng: np.random.Generator, density: float = 0.5) -> np.ndarray:
+    """Vertical rain streaks, strongest at the top, in [0, 1]."""
+    cols = rng.random((3, w // 3 + 1)).astype(np.float32)
+    cols = np.where(cols > 1.0 - density * 0.5, cols, 0.0)
+    img = Image.fromarray((cols * 255).astype(np.uint8)).resize((w, h), Image.BILINEAR)
+    img = img.filter(ImageFilter.GaussianBlur(2))
+    fade = np.linspace(1.0, 0.15, h, dtype=np.float32)[:, None]
+    return np.asarray(img, dtype=np.float32) / 255.0 * fade
+
+
+def _weather(arr: np.ndarray, rng: np.random.Generator, streaks: float = 0.25, dirt: float = 0.35,
+             dirt_height: float = 0.14) -> np.ndarray:
+    """Rain streaks and splash dirt at the bottom (arr: float RGB)."""
+    h, w = arr.shape[:2]
+    out = arr * (1.0 - streaks * _streaks(h, w, rng))[..., None]
+    y = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    band = np.clip((y - (1.0 - dirt_height)) / dirt_height, 0.0, 1.0) ** 1.5
+    band = band * (0.6 + 0.8 * _noise(h, w, rng, (32, 8, 2)))
+    mud = np.array((92, 80, 62), dtype=np.float32)
+    k = np.clip(band * dirt, 0.0, 1.0)[..., None]
+    return out * (1.0 - k) + mud * k
+
+
+def _rust(arr: np.ndarray, rng: np.random.Generator, amount: float, bottom: bool = True) -> np.ndarray:
+    """Rust patches (more at the bottom) and rust runs under them."""
+    h, w = arr.shape[:2]
+    n = _noise(h, w, rng, (48, 12, 3))
+    mask = np.clip((n - (1.0 - amount)) * 6.0, 0.0, 1.0)
+    if bottom:
+        mask = mask * (0.35 + 0.65 * np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None])
+    runs = _streaks(h, w, rng, 0.25)[::-1] * amount * 1.2
+    k = np.clip(mask + runs, 0.0, 0.85)[..., None]
+    rust = np.array((128, 66, 34), dtype=np.float32) * (0.75 + 0.5 * n[..., None])
+    return arr * (1.0 - k) + rust * k
+
+
+def _corrugation(w: int, waves: float, trapezoid: bool) -> np.ndarray:
+    """Height profile across the sheet (columns): sine or trapezoidal ribs."""
+    t = np.linspace(0.0, waves * 2.0 * np.pi, w, dtype=np.float32)
+    if trapezoid:
+        return np.clip(np.sin(t) * 1.8, -1.0, 1.0) * 0.5 + 0.5
+    return np.sin(t) * 0.5 + 0.5
+
+
+def _shade(arr: np.ndarray, height: np.ndarray, amount: float) -> np.ndarray:
+    """Bake a little light from the top left into the albedo (reads well on low settings)."""
+    gy, gx = np.gradient(height)
+    light = 1.0 - amount * (gx + gy) * 40.0
+    return arr * np.clip(light, 0.6, 1.4)[..., None]
+
+
+def normal_map(height: np.ndarray, strength: float = 4.0) -> Image.Image:
+    """Tangent space normal map (OpenGL convention, +Y up) from a height map."""
+    gy, gx = np.gradient(height.astype(np.float32))
+    nx, ny, nz = -gx * strength * 12.0, gy * strength * 12.0, np.ones_like(gx)
+    n = np.sqrt(nx * nx + ny * ny + nz * nz)
+    rgb = np.stack([nx / n, ny / n, nz / n], axis=-1) * 0.5 + 0.5
+    return Image.fromarray((rgb * 255).astype(np.uint8), 'RGB')
+
+
+def _img(arr: np.ndarray) -> Image.Image:
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB')
+
+
+def _panels(size: int, rng: np.random.Generator, base: RGB, cols: int, rows: int,
+            joint: int, var: float) -> Tuple[np.ndarray, np.ndarray]:
+    """Concrete panels of slightly different tone, with recessed joints."""
+    arr = _tint(base, _noise(size, size, rng, (64, 16, 3)), 0.10).astype(np.float32)
+    height = 0.6 + 0.08 * _noise(size, size, rng, (8, 3, 1))
+    pw, ph = size / cols, size / rows
+    for i in range(cols):
+        for j in range(rows):
+            x0, y0 = int(i * pw), int(j * ph)
+            arr[y0:int(y0 + ph), x0:int(x0 + pw)] *= 1.0 + rng.uniform(-var, var)
+    for i in range(cols + 1):
+        x = int(i * pw)
+        arr[:, max(0, x - joint):x + joint] *= 0.62
+        height[:, max(0, x - joint):x + joint] = 0.2
+    for j in range(rows + 1):
+        y = int(j * ph)
+        arr[max(0, y - joint):y + joint, :] *= 0.62
+        height[max(0, y - joint):y + joint, :] = 0.2
+    return arr, height
+
+
+def _wall(kind: str, size: int, rng: np.random.Generator) -> Tuple[np.ndarray, np.ndarray]:
+    """Albedo (float RGB) and height map of one kind."""
+    flat = np.full((size, size), 0.5, dtype=np.float32)
     if kind == 'concrete':
-        arr = _tint((176, 162, 128), _noise(size, size, rng, (64, 16, 3)), 0.12)
-        img = Image.fromarray(arr, 'RGB')
+        # Precast panels with formwork tie holes and water stains.
+        arr, height = _panels(size, rng, (172, 166, 150), 4, 3, 3, 0.05)
+        img = _img(arr)
         d = ImageDraw.Draw(img)
-        for y in range(0, size, size // 6):  # panel joints
-            d.line([(0, y), (size, y)], fill=(130, 128, 120), width=2)
-        return img
-    if kind in ('metal', 'container_green', 'container_tan'):
-        base = {'metal': (104, 112, 86), 'container_green': (78, 92, 64),
-                'container_tan': (164, 140, 98)}[kind]
-        arr = _tint(base, _noise(size, size, rng, (48, 12, 3)), 0.08).astype(np.float32)
-        ribs = (np.sin(np.linspace(0, 40 * np.pi, size)) * 0.12 + 1.0)[None, :, None]
-        return Image.fromarray(np.clip(arr * ribs, 0, 255).astype(np.uint8), 'RGB')
+        hd = Image.fromarray((height * 255).astype(np.uint8))
+        dh = ImageDraw.Draw(hd)
+        for i in range(4):
+            for j in range(3):
+                for a in (0.25, 0.75):
+                    for b in (0.3, 0.7):
+                        x, y = (i + a) * size / 4, (j + b) * size / 3
+                        d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=(104, 100, 92))
+                        dh.ellipse([x - 5, y - 5, x + 5, y + 5], fill=40)
+        arr = _weather(np.asarray(img, dtype=np.float32), rng, 0.3, 0.4)
+        return arr, np.asarray(hd, dtype=np.float32) / 255.0
     if kind == 'bunker':
-        arr = _tint((112, 110, 98), _noise(size, size, rng, (32, 8, 2)), 0.2)
-        return Image.fromarray(arr, 'RGB')
+        # Cast in place concrete: horizontal formwork boards, moss at the foot.
+        n = _noise(size, size, rng, (32, 8, 2))
+        arr = _tint((126, 124, 112), n, 0.22).astype(np.float32)
+        boards = size // 10
+        height = 0.5 + 0.2 * _noise(size, size, rng, (4, 2, 1))
+        for j in range(0, size, boards):
+            arr[j:j + 3, :] *= 0.7
+            height[j:j + 3, :] -= 0.25
+            arr[j + 3:j + boards, :] *= 1.0 + rng.uniform(-0.05, 0.05)
+        y = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
+        moss = np.clip((y - 0.7) / 0.3, 0.0, 1.0) * np.clip(_noise(size, size, rng, (24, 6, 2)) * 1.6 - 0.5, 0, 1)
+        arr = arr * (1.0 - moss[..., None] * 0.6) + np.array((70, 92, 46), np.float32) * moss[..., None] * 0.6
+        return _weather(arr, rng, 0.35, 0.3), height
+    if kind in ('metal', 'container_green', 'container_tan', 'hangar_metal', 'roof_tin_green', 'gate'):
+        base = {'metal': (112, 118, 100), 'container_green': (74, 92, 62), 'container_tan': (170, 146, 102),
+                'hangar_metal': (128, 134, 120), 'roof_tin_green': (70, 102, 72), 'gate': (58, 76, 56)}[kind]
+        waves = {'metal': 30, 'container_green': 22, 'container_tan': 22, 'hangar_metal': 44,
+                 'roof_tin_green': 36, 'gate': 16}[kind]
+        trap = kind in ('container_green', 'container_tan', 'metal', 'gate')
+        prof = np.broadcast_to(_corrugation(size, waves, trap)[None, :], (size, size)).copy()
+        arr = _tint(base, _noise(size, size, rng, (48, 12, 3)), 0.07).astype(np.float32)
+        arr = _shade(arr, prof, 0.18)
+        if kind.startswith('container'):
+            # Top and bottom rails, corner posts, stencilled owner code.
+            rail = size // 18
+            for sl in (slice(0, rail), slice(size - rail, size)):
+                arr[sl, :] *= 0.72
+                prof[sl, :] = 0.9
+            for sl in (slice(0, rail // 2), slice(size - rail // 2, size)):
+                arr[:, sl] *= 0.7
+                prof[:, sl] = 0.95
+            img = _img(arr)
+            ImageDraw.Draw(img).text((size * 0.07, size * 0.1), 'FBXU 304172 2', fill=(232, 228, 214))
+            arr = np.asarray(img, dtype=np.float32)
+        arr = _rust(arr, rng, {'container_tan': 0.18, 'gate': 0.2}.get(kind, 0.12))
+        return _weather(arr, rng, 0.2, 0.3), prof
     if kind == 'sandbags':
-        arr = _tint((176, 158, 116), _noise(size, size, rng, (8, 4, 2)), 0.2)
-        img = Image.fromarray(arr, 'RGB')
-        d = ImageDraw.Draw(img)
-        rows = 6
+        # Staggered rows of filled bags, each rounded and slightly different.
+        arr = np.full((size, size, 3), (84, 74, 56), np.float32)
+        height = np.zeros((size, size), np.float32)
+        rows, per_row = 7, 4
+        bh, bw = size / rows, size / per_row
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+        fabric = _noise(size, size, rng, (6, 3, 1))
         for r in range(rows):
-            y = r * size // rows
-            d.line([(0, y), (size, y)], fill=(120, 106, 76), width=3)
-            off = (size // 8) * (r % 2)
-            for x in range(off, size, size // 4):
-                d.line([(x, y), (x, y + size // rows)], fill=(130, 116, 84), width=2)
-        return img
-    if kind == 'vehicle':
-        arr = _tint((84, 90, 64), _noise(size, size, rng, (64, 16, 4)), 0.1)
-        return Image.fromarray(arr, 'RGB')
-    if kind == 'tower':
-        arr = _tint((96, 84, 64), _noise(size, size, rng, (16, 4, 2)), 0.2)
-        return Image.fromarray(arr, 'RGB')
+            off = (bw / 2) * (r % 2)
+            for c in range(-1, per_row + 1):
+                cx, cy = c * bw + off + bw / 2, r * bh + bh / 2
+                dx, dy = (xx - cx) / (bw * 0.52), (yy - cy) / (bh * 0.56)
+                bump = np.clip(1.0 - dx * dx * dx * dx - dy * dy, 0.0, 1.0) ** 0.5
+                height = np.maximum(height, bump)
+                tone = np.array((178, 160, 118), np.float32) * (1.0 + rng.uniform(-0.08, 0.08))
+                arr = np.where((bump > 0)[..., None] & (bump >= height)[..., None], tone, arr)
+        arr = arr * (0.55 + 0.45 * height)[..., None] * (0.9 + 0.2 * fabric)[..., None]
+        return _weather(arr, rng, 0.1, 0.4, 0.2), height
     if kind == 'hesco':
-        # Sand-filled fabric cages with a wire grid.
-        arr = _tint((170, 152, 110), _noise(size, size, rng, (16, 6, 2)), 0.18)
-        img = Image.fromarray(arr, 'RGB')
-        d = ImageDraw.Draw(img)
-        for i in range(0, size, size // 8):
-            d.line([(i, 0), (i, size)], fill=(110, 100, 78), width=2)
-            d.line([(0, i), (size, i)], fill=(110, 100, 78), width=2)
-        return img
+        # Geotextile bulging out between the steel mesh wires.
+        cells = 6
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+        u, v = (xx / size * cells) % 1.0, (yy / size * cells) % 1.0
+        bulge = np.sin(u * np.pi) * np.sin(v * np.pi)
+        arr = _tint((176, 160, 120), _noise(size, size, rng, (16, 6, 2)), 0.14).astype(np.float32)
+        arr = arr * (0.75 + 0.25 * bulge)[..., None]
+        wire = (np.minimum(u, 1 - u) < 0.025) | (np.minimum(v, 1 - v) < 0.025)
+        arr[wire] = (96, 98, 92)
+        height = np.where(wire, 1.0, bulge * 0.8)
+        return _weather(arr, rng, 0.15, 0.45, 0.25), height.astype(np.float32)
     if kind in ('plaster_cream', 'plaster_ochre'):
-        base = {'plaster_cream': (214, 204, 172), 'plaster_ochre': (204, 172, 112)}[kind]
-        img = Image.fromarray(_tint(base, _noise(size, size, rng, (64, 16, 3)), 0.06), 'RGB')
-        d = ImageDraw.Draw(img)
-        d.rectangle([0, int(size * 0.86), size, size], fill=(120, 118, 110))   # plinth
-        n = 5
-        ww, wh = size / (n * 1.9), size * 0.32
-        for k in range(n):
-            cx = size * (k + 0.5) / n
-            box = [cx - ww / 2, size * 0.30, cx + ww / 2, size * 0.30 + wh]
-            d.rectangle(box, fill=(238, 236, 228))
-            d.rectangle([box[0] + 5, box[1] + 5, box[2] - 5, box[3] - 5], fill=(58, 70, 82))
-            d.line([(cx, box[1] + 5), (cx, box[3] - 5)], fill=(238, 236, 228), width=3)
-        return img
+        # Plain rendered wall: the windows, sills and doors are separate visuals.
+        base = {'plaster_cream': (218, 208, 178), 'plaster_ochre': (206, 174, 116)}[kind]
+        n = _noise(size, size, rng, (64, 16, 3))
+        arr = _tint(base, n, 0.06).astype(np.float32)
+        height = 0.5 + 0.25 * _noise(size, size, rng, (4, 2, 1))
+        plinth = int(size * 0.88)
+        arr[plinth:, :] = _tint((128, 124, 114), n[plinth:], 0.15)
+        arr[plinth - 4:plinth, :] *= 0.75
+        height[plinth:, :] += 0.15
+        return _weather(arr, rng, 0.12, 0.3, 0.2), height
     if kind == 'roof_tile':
-        img = Image.fromarray(_tint((148, 66, 44), _noise(size, size, rng, (16, 4, 2)), 0.14), 'RGB')
-        d = ImageDraw.Draw(img)
-        for y in range(0, size, size // 24):
-            d.line([(0, y), (size, y)], fill=(96, 40, 28), width=2)
-        return img
-    if kind in ('roof_tin_green', 'hangar_metal'):
-        base = {'roof_tin_green': (72, 104, 74), 'hangar_metal': (118, 124, 108)}[kind]
-        arr = _tint(base, _noise(size, size, rng, (48, 12, 3)), 0.06).astype(np.float32)
-        ribs = (np.sin(np.linspace(0, 48 * np.pi, size)) * 0.12 + 1.0)[None, :, None]
-        return Image.fromarray(np.clip(arr * ribs, 0, 255).astype(np.uint8), 'RGB')
+        rows, cols = 16, 12
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+        th, tw = size / rows, size / cols
+        r = np.floor(yy / th)
+        u = ((xx + (r % 2) * tw / 2) / tw) % 1.0
+        v = (yy / th) % 1.0
+        height = (np.sin(u * np.pi) ** 0.7) * (0.4 + 0.6 * v)
+        tone = rng.uniform(0.85, 1.12, (rows + 1, cols + 2))
+        idx_c = np.floor((xx + (r % 2) * tw / 2) / tw).astype(int)
+        t = tone[r.astype(int), np.clip(idx_c, 0, cols + 1)]
+        arr = np.array((150, 70, 46), np.float32) * (t * (0.6 + 0.45 * height))[..., None]
+        moss = np.clip(_noise(size, size, rng, (40, 10, 3)) * 1.8 - 1.05, 0, 1)
+        arr = arr * (1 - moss[..., None] * 0.5) + np.array((84, 94, 58), np.float32) * moss[..., None] * 0.5
+        return arr, height.astype(np.float32)
     if kind == 'bunker_roof':
-        arr = _tint((96, 108, 62), _noise(size, size, rng, (32, 8, 2)), 0.25)
-        return Image.fromarray(arr, 'RGB')
+        # Earth cover with grass and bare patches.
+        n = _noise(size, size, rng, (32, 8, 2))
+        grass = _tint((92, 112, 60), _noise(size, size, rng, (4, 2, 1)), 0.25).astype(np.float32)
+        soil = _tint((116, 96, 70), n, 0.2).astype(np.float32)
+        k = np.clip((n - 0.55) * 5.0, 0, 1)[..., None]
+        return grass * (1 - k) + soil * k, 0.5 + 0.5 * _noise(size, size, rng, (6, 3, 1))
+    if kind == 'tower':
+        # Weathered horizontal planks with grain and nail heads.
+        planks = 12
+        ph = size / planks
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+        grain = _noise(size, size, rng, (2, 1, 1))
+        grain = np.asarray(Image.fromarray((grain * 255).astype(np.uint8)).resize((size, size // 16))
+                           .resize((size, size)), np.float32) / 255.0
+        v = (yy / ph) % 1.0
+        tone = rng.uniform(0.85, 1.1, planks + 1)[np.floor(yy / ph).astype(int)]
+        arr = np.array((112, 92, 66), np.float32) * (tone * (0.8 + 0.35 * grain))[..., None]
+        gap = (v < 0.05)
+        arr[gap] *= 0.45
+        height = np.where(gap, 0.1, 0.6 + 0.1 * grain)
+        for j in range(planks):
+            for x in (0.06, 0.94):
+                cy = int((j + 0.5) * ph)
+                arr[cy - 3:cy + 3, int(x * size) - 3:int(x * size) + 3] = (60, 58, 56)
+        return _weather(arr, rng, 0.3, 0.3), height.astype(np.float32)
+    if kind == 'vehicle':
+        arr = _tint((86, 92, 66), _noise(size, size, rng, (64, 16, 4)), 0.08).astype(np.float32)
+        return _weather(arr, rng, 0.15, 0.7, 0.3), flat
     if kind == 'flag_ro':
         img = Image.new('RGB', (size, size))
         d = ImageDraw.Draw(img)
         for k, col in enumerate(((0, 43, 127), (252, 209, 22), (206, 17, 38))):
             d.rectangle([k * size // 3, 0, (k + 1) * size // 3, size], fill=col)
-        return img
-    if kind == 'gate':
-        img = Image.new('RGB', (size, size), (54, 72, 52))
-        d = ImageDraw.Draw(img)
-        for x in range(0, size, size // 16):
-            d.rectangle([x, 0, x + 6, size], fill=(36, 48, 36))
-        return img
+        folds = (np.sin(np.linspace(0, 5 * np.pi, size)) * 0.5 + 0.5)[None, :].repeat(size, 0)
+        return _shade(np.asarray(img, np.float32), folds.astype(np.float32), 0.1), folds.astype(np.float32)
     if kind == 'camo_net':
         # Woodland pattern: blobs of three colours over olive.
         img = Image.new('RGB', (size, size), (86, 96, 62))
@@ -297,10 +458,27 @@ def wall_texture(kind: str, size: int = 512, seed: int = 11) -> Image.Image:
                 x, y = rng.integers(0, size, 2)
                 rx, ry = rng.integers(size // 40, size // 12, 2)
                 d.ellipse([x - rx, y - ry, x + rx, y + ry], fill=color)
-        return img.filter(ImageFilter.GaussianBlur(1.5))
+        return np.asarray(img.filter(ImageFilter.GaussianBlur(1.5)), np.float32), flat
     raise ValueError(f'unknown texture kind {kind}')
 
 
+def wall_texture(kind: str, size: int = WALL_SIZE, seed: int = 11) -> Image.Image:
+    return wall_textures(kind, size, seed)[0]
+
+
+def wall_textures(kind: str, size: int = WALL_SIZE, seed: int = 11) -> Tuple[Image.Image, Image.Image]:
+    """(albedo, normal map) of one kind."""
+    rng = np.random.default_rng(seed + sum(ord(c) for c in kind))
+    arr, height = _wall(kind, size, rng)
+    # The normal map is half the size: the fine grain stays in the albedo.
+    small = Image.fromarray(np.clip(height, 0, 1).astype(np.float32), 'F')
+    small = np.asarray(small.resize((NORMAL_SIZE, NORMAL_SIZE), Image.BILINEAR), np.float32)
+    return _img(arr), normal_map(small, NORMAL_STRENGTH.get(kind, 3.0) * NORMAL_SIZE / size)
+
+
+NORMAL_STRENGTH = {'sandbags': 6.0, 'hesco': 5.0, 'roof_tile': 5.0, 'concrete': 1.5, 'bunker': 1.5,
+                   'container_green': 3.0, 'container_tan': 3.0, 'metal': 3.0, 'tower': 3.0,
+                   'plaster_cream': 0.25, 'plaster_ochre': 0.25, 'bunker_roof': 1.5}
 TEXTURE_KINDS = ('concrete', 'metal', 'container_green', 'container_tan', 'bunker',
                  'sandbags', 'vehicle', 'tower', 'hesco', 'camo_net', 'plaster_cream',
                  'plaster_ochre', 'roof_tile', 'roof_tin_green', 'hangar_metal', 'bunker_roof',
@@ -320,4 +498,6 @@ def write_textures(layout: BaseLayout, out_dir: str, ground_px_per_m: float = 40
         terrain.transpose(Image.Transpose.ROTATE_90).save(os.path.join(out_dir, 'terrain.png'),
                                                           optimize=True)
     for kind in TEXTURE_KINDS:
-        wall_texture(kind).save(os.path.join(out_dir, f'{kind}.png'), optimize=True)
+        albedo, normal = wall_textures(kind)
+        albedo.save(os.path.join(out_dir, f'{kind}.png'), optimize=True)
+        normal.save(os.path.join(out_dir, f'{kind}_n.png'), optimize=True)
