@@ -97,7 +97,7 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
 - În CSV: `robot`, `paza`, `eta_s`, `contact_s` (de la ținta ostilă la poziția de blocare), `dist_intrus_m`, `in_con`, `oprit`, `min_intrus_depozit_m`.
 
 **Eșec** (scenariul de eșec din P1, „intrus pierdut din urmărire”):
-- La 6,5 s de la începutul rulării, emulatorul scrie „ESEC INJECTAT”. Dacă un UGV ajunge mai devreme la 5 m de intrus (după cel puțin 3 s de mers), injectarea are loc atunci („ESEC INJECTAT (UGV approaching)”); altfel, un UGV care patrula lângă breșă l-ar fi oprit înainte de 6,5 s. Intrusul se ascunde lângă atelier (cilindru gri, „hidden”) și nu mai este detectat.
+- La 6,5 s de la începutul rulării, emulatorul scrie „ESEC INJECTAT”. Dacă un UGV ajunge mai devreme la 7 m de intrus (după cel puțin 3 s de mers), injectarea are loc atunci („ESEC INJECTAT (UGV approaching)”); altfel, un UGV care patrula lângă breșă l-ar fi oprit înainte de 6,5 s. Intrusul se ascunde lângă atelier (cilindru gri, „hidden”) și nu mai este detectat.
 - După 1,5 s fără detecție, ținta trece în PIERDUT, iar pasul se încheie cu `PIERDUT`.
 - Interceptorul primește imediat rolul SEARCH și merge spre poziția prezisă a intrusului. Celălalt UGV rămâne la pază.
 - În T2: `PIERDUT | confirmat: nu | ... | target lost: LOST x s after the last detection, search y s after LOST, depot guarded: yes`, urmat de „safe state confirmed: depot guarded by …”.

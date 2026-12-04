@@ -25,7 +25,7 @@ this node replaces both:
     personnel, step 7, emulated between runs) he is taken away: no detections.
 
 Injected failure (scenario "esec", P1 failure scenario "intruder lost from
-tracking"): after ESEC_DUPA_S, or earlier when a UGV gets within 5 m of him
+tracking"): after ESEC_DUPA_S, or earlier when a UGV gets within 7 m of him
 (after 3 s of walking), he hides behind the buildings (west of the workshop,
 next to the hangar) and stays there: no more detections.
 
@@ -62,7 +62,7 @@ class Emulator(EmulatorBaza):
         p('target_radius', 0.9)            # m, he stops at the depot entrance
         p('warn_radius', 3.0)              # m, the warning must be issued this close to him
         p('robot_radius', 5.0)             # m, the warning UGV must be this close
-        p('hide_robot_m', 5.0)             # m, failure run: he hides when a UGV gets this close
+        p('hide_robot_m', 7.0)             # m, failure run: he hides when a UGV gets this close
         p('hide_after_s', 3.0)             # ... but only after walking this long (target hostile, engaged)
         self.esec_run = False
         g = lambda n: self.get_parameter(n).value   # noqa: E731

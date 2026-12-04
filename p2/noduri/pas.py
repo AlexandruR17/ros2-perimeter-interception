@@ -344,10 +344,13 @@ class Pas(PasMasurat):
                 return Rezultat(why[0], why[1])
             # In position on the true positions, and the allocator agrees (WARN / CONTACT:
             # it warns the intruder and keeps the minimum distance from here on).
-            if self.block_check(r)[0] and (self.role(r) or (None,))[0] in (R.WARN, R.CONTACT):
+            # A hidden intruder (failure) is not blocked, even if a UGV happens to stand next
+            # to his hiding place while the track is still predicted (LOST comes after 1.5 s).
+            if self.t_hidden is None and self.block_check(r)[0] and \
+                    (self.role(r) or (None,))[0] in (R.WARN, R.CONTACT):
                 return Rezultat('OK', 'in block position')
         # Maximum time: read the positions first (contract): already in position counts.
-        if self.block_check(r)[0]:
+        if self.t_hidden is None and self.block_check(r)[0]:
             return Rezultat('OK', 'maximum time, but in block position')
         return Rezultat('TIMP_DEPASIT', f'not in block position after {t_max:.0f} s')
 
@@ -408,8 +411,15 @@ class Pas(PasMasurat):
         def searching():
             if self.guard() is None:
                 guard_ok[0] = False
-            v = self.role(r)
-            return v is not None and v[0] == R.SEARCH
+            # The UGV engaged on the target, or the one it was handed over to just
+            # before the loss (that one goes straight to SEARCH, never INTERCEPT).
+            tid = self.proprii.get('tinta')
+            for o in self.robots:
+                v = self.role(o)
+                if v is not None and v[0] == R.SEARCH and (o == r or v[1] == tid):
+                    self.proprii['robot'] = o
+                    return True
+            return False
         found = self.asteapta_conditie(searching, self.g('asteptare_cautare_s'))
         search = round(self.secunde() - t_lost, 2) if found else ''
         self.proprii.update(pierdut_s=lost, cautare_s=search,
