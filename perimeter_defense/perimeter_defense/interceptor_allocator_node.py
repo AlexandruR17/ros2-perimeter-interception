@@ -590,7 +590,10 @@ class InterceptorAllocatorNode(Node):
         complied = self.compliance.update(t.id, now, him, (t.velocity.x, t.velocity.y), self.objective)
         facing = math.atan2(him[1] - goal[1], him[0] - goal[0])
         r.eta = self.driving_distance(r, goal) / self.planning_speed
-        if not (positioned or in_contact):
+        if not (positioned or in_contact or d <= self.contact_d):
+            # Within contact distance the loudspeaker reaches him from any side: warn now and
+            # keep driving to the block point. Warning only once in the cone let him walk on
+            # while a UGV coming from the side turned in, and he ended up closer than min_d.
             self.set_role(r, RoleAssignment.INTERCEPT, t.id)
             self.send_goal(r, goal, facing)
             return True
