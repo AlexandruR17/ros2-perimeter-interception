@@ -49,7 +49,9 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
   - senzorul de gard și detecția lidar sunt înlocuite de detecția emulată a unui intrus scriptat; urmărirea, IFF și alocarea rămân nodurile reale;
   - timpul maxim are un minim de 15 s, pentru că ETA-ul unui UGV apropiat este de câteva secunde;
   - anularea de către operator nu este măsurată în P2;
-  - în alocator: angajarea se păstrează cel puțin 4 s și nu se mai predă după WARN/CONTACT (vezi mai sus).
+  - în alocator: angajarea se păstrează cel puțin 4 s și nu se mai predă după WARN/CONTACT (vezi mai sus);
+  - în alocator: avertizarea (WARN) pornește când UGV-ul ajunge la 3 m de intrus, din orice direcție, iar UGV-ul continuă spre punctul de blocare. Înainte, avertizarea venea abia în con: un UGV venit din lateral intra târziu în con, iar intrusul ajungea sub 1,5 m;
+  - în Nav2: inflația hărții globale a crescut de la 0,55 m la 1,0 m. Traseul trecea prea aproape de colțurile clădirilor, controllerul tăia colțul la 2 m/s, iar UGV-ul rămânea lipit de clădire („Start occupied”, toate obiectivele abandonate).
 
 ## 2. Ce este simulat, emulat sau exclus
 
@@ -89,7 +91,7 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
 **Nominal:**
 - RViz: intrusul emulat (cilindru roșu, „INTRUDER (emulated)”) intră prin breșa de nord.
 - Ținta apare pe hartă (urmărirea), devine ostilă după aproximativ 2 s, iar unul dintre UGV primește INTERCEPT. Celălalt primește GUARD și merge în fața depozitului.
-- UGV-ul interceptor taie drumul intrusului. Când ajunge în fața lui, rolul devine WARN (avertizare), iar intrusul se oprește.
+- UGV-ul interceptor taie drumul intrusului. La 3 m de el, rolul devine WARN (avertizare), iar intrusul se oprește; UGV-ul se așază apoi în fața lui.
 - În T2: `[i] OK | confirmat: da | ... | verificare <distanța UGV-intrus, m> | ok`.
 - Uneori ținta trece la celălalt UGV la începutul rulării („handed over”); coloana `robot` arată UGV-ul care a terminat interceptarea.
 - În CSV: `robot`, `paza`, `eta_s`, `contact_s` (de la ținta ostilă la poziția de blocare), `dist_intrus_m`, `in_con`, `oprit`, `min_intrus_depozit_m`.
