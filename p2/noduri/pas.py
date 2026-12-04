@@ -307,8 +307,8 @@ class Pas(PasMasurat):
             self.asteapta(0.1)
             now = self.secunde()
             g = self.guard()                              # any UGV on GUARD: the depot is guarded
-            if g:
-                self.guard_seen = g
+            if g and self.guard_seen is None:
+                self.guard_seen = g                       # the UGV that took the guard
             elif now - t0 > 3.0:                          # 3 s for the roles to settle
                 self.guard_missing += now - last
             last = now
@@ -318,7 +318,9 @@ class Pas(PasMasurat):
             why = self.cancel_reason(r)
             if why:
                 return Rezultat(why[0], why[1])
-            if self.block_check(r)[0]:
+            # In position on the true positions, and the allocator agrees (WARN / CONTACT:
+            # it warns the intruder and keeps the minimum distance from here on).
+            if self.block_check(r)[0] and (self.role(r) or (None,))[0] in (R.WARN, R.CONTACT):
                 return Rezultat('OK', 'in block position')
         # Maximum time: read the positions first (contract): already in position counts.
         if self.block_check(r)[0]:

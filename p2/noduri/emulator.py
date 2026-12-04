@@ -17,6 +17,10 @@ this node replaces both:
   * his reaction to the UGV warning is scripted as in P1 (on_warning stop):
     he stops when a ROBOT_WARNING alert is issued within 3 m of him by a UGV
     that is within 5 m (/fleet/alerts);
+  * he is a body: he does not walk through a UGV standing in his way (waits while a
+    UGV is within 0.9 m ahead of him), and he is an obstacle for Nav2: a point cloud
+    on /sim/emulated/intruder_obstacle, an observation source of both costmaps (the
+    lidar would see a real person; the decision nodes never read it);
   * once the track is neutralized (/threats/neutralize: the hand-over to the
     personnel, step 7, emulated between runs) he is taken away: no detections.
 
@@ -32,7 +36,9 @@ import math
 import random
 
 from geometry_msgs.msg import Pose, PoseStamped
-from std_msgs.msg import String, UInt32
+from sensor_msgs.msg import PointCloud2
+from sensor_msgs_py import point_cloud2
+from std_msgs.msg import Header, String, UInt32
 from visualization_msgs.msg import Marker, MarkerArray
 
 from perimeter_defense_msgs.msg import Alert, Detection, DetectionArray
@@ -83,6 +89,9 @@ class Emulator(EmulatorBaza):
         self.truth_pub = self.create_publisher(PoseStamped, '/sim/emulated/intruder_pose', 10)
         self.state_pub = self.create_publisher(String, '/sim/emulated/intruder_state', 10)
         self.marker_pub = self.create_publisher(MarkerArray, '/sim/truth_markers', 10)
+        self.obstacle_pub = self.create_publisher(PointCloud2, '/sim/emulated/intruder_obstacle', 10)
+        ring = [(0.25 * math.cos(a * math.pi / 4), 0.25 * math.sin(a * math.pi / 4)) for a in range(8)]
+        self.body = [(0.0, 0.0)] + ring          # 0.5 m wide person, as points
         for r in self.robots:
             self.create_subscription(Pose, f'/sim/ground_truth/{r}/pose',
                                      lambda m, r=r: self.robot_pos.__setitem__(r, (m.position.x, m.position.y)), 10)
@@ -130,7 +139,7 @@ class Emulator(EmulatorBaza):
         if self.state == 'waiting' and now >= self.t_start:
             self.set_state('walking')
             self.t_last = now
-        if self.state == 'walking':
+        if self.state == 'walking' and not self.blocked():
             self.s = min(self.length, self.s + self.speed * max(0.0, now - self.t_last))
             self.pos = self.point_at(self.s)
             if math.dist(self.pos, self.target) <= self.get_parameter('target_radius').value:
@@ -139,6 +148,7 @@ class Emulator(EmulatorBaza):
         stamp = self.get_clock().now().to_msg()
         if self.state in VISIBLE:
             self.publish_detection(stamp)
+            self.publish_obstacle(stamp)
         if self.state != 'idle':
             truth = PoseStamped()
             truth.header.stamp, truth.header.frame_id = stamp, 'map'
@@ -146,6 +156,21 @@ class Emulator(EmulatorBaza):
             self.truth_pub.publish(truth)
         self.state_pub.publish(String(data=self.state))
         self.publish_marker(stamp)
+
+    def blocked(self):
+        """A UGV stands within 0.9 m ahead of him: he cannot walk through it."""
+        nxt = self.point_at(self.s + 0.5)
+        hx, hy = nxt[0] - self.pos[0], nxt[1] - self.pos[1]
+        for p in self.robot_pos.values():
+            dx, dy = p[0] - self.pos[0], p[1] - self.pos[1]
+            if math.hypot(dx, dy) < 0.9 and dx * hx + dy * hy > 0.0:
+                return True
+        return False
+
+    def publish_obstacle(self, stamp):
+        cloud = point_cloud2.create_cloud_xyz32(
+            Header(stamp=stamp, frame_id='map'), [(self.pos[0] + x, self.pos[1] + y, 0.5) for x, y in self.body])
+        self.obstacle_pub.publish(cloud)
 
     def point_at(self, s):
         for a, b in zip(self.path, self.path[1:]):
