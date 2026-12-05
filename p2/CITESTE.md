@@ -94,7 +94,7 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
 - UGV-ul interceptor taie drumul intrusului. La 4,5 m de el, rolul devine WARN (avertizare), iar intrusul se oprește; UGV-ul se așază apoi în fața lui, încetinind sub 3 m.
 - În T2: `[i] OK | confirmat: da | ... | verificare <distanța UGV-intrus, m> | ok`.
 - Uneori ținta trece la celălalt UGV la începutul rulării („handed over”); coloana `robot` arată UGV-ul care a terminat interceptarea.
-- În CSV: `robot`, `paza`, `eta_s`, `contact_s` (de la ținta ostilă la poziția de blocare), `dist_intrus_m`, `in_con`, `oprit`, `min_intrus_depozit_m`.
+- În CSV: `robot`, `paza`, `eta_s`, `contact_s` (de la ținta ostilă la poziția de blocare), `marja_s` (marja de timp a blocării), `dist_intrus_m`, `in_con`, `oprit`, `min_intrus_depozit_m`.
 
 **Eșec** (scenariul de eșec din P1, „intrus pierdut din urmărire”):
 - La 6,5 s de la începutul rulării, emulatorul scrie „ESEC INJECTAT”. Dacă un UGV ajunge mai devreme la 7 m de intrus (după cel puțin 3 s de mers), injectarea are loc atunci („ESEC INJECTAT (UGV approaching)”); altfel, un UGV care patrula lângă breșă l-ar fi oprit înainte de 6,5 s. Intrusul se ascunde lângă atelier (cilindru gri, „hidden”) și nu mai este detectat.
@@ -148,6 +148,7 @@ Coloanele proprii:
 - `tinta`: id-ul țintei;
 - `eta_s`, `timp_max_s`: ETA-ul alocatorului și timpul maxim calculat din el;
 - `contact_s`: de la ținta ostilă la poziția de blocare;
+- `marja_s`: marja de timp a blocării: în momentul în care UGV-ul este în poziția de blocare, cât i-ar mai trebui intrusului, mergând pe traseul lui cu viteza scriptată (1,3 m/s), până la zona de alertă a intrării în depozit (2 m); pozitivă înseamnă că UGV-ul a ajuns în poziție înaintea lui;
 - `dist_intrus_m`, `in_con`: distanța reală UGV-intrus și dacă UGV-ul este în con;
 - `intrus_depozit_m`, `min_intrus_depozit_m`: distanța intrusului până la depozit, la final și minimă;
 - `oprit`, `oprire_s`: confirmarea opririi;

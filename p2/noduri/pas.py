@@ -59,7 +59,7 @@ def callsign(robot):
 class Pas(PasMasurat):
     NUME = 'interceptare'
     COLOANE_PROPRII = ['mod', 'robot', 'paza', 'tinta', 'eta_s', 'timp_max_s', 'contact_s',
-                       'dist_intrus_m', 'intrus_depozit_m', 'min_intrus_depozit_m', 'in_con',
+                       'marja_s', 'dist_intrus_m', 'intrus_depozit_m', 'min_intrus_depozit_m', 'in_con',
                        'oprit', 'oprire_s', 'paza_ok', 'pierdut_s', 'cautare_s']
 
     def configureaza(self):
@@ -70,6 +70,7 @@ class Pas(PasMasurat):
         p('min_m', 1.5)                   # never closer than this to a person
         p('con_grd', 45.0)                # half angle of the blocking cone
         p('depozit_alerta_m', 2.0)        # intruder this close to the depot entrance: objective compromised
+        p('viteza_intrus', 1.3)           # m/s, walking speed of the scripted intruder (emulator walk_speed)
         p('timp_max_s', 60.0)             # upper bound of the maximum time
         p('timp_min_s', 15.0)             # lower bound (the ETA of a nearby UGV is a few seconds)
         p('vechime_max_s', 1.0)           # s, older data is not the current state
@@ -348,11 +349,21 @@ class Pas(PasMasurat):
             # to his hiding place while the track is still predicted (LOST comes after 1.5 s).
             if self.t_hidden is None and self.block_check(r)[0] and \
                     (self.role(r) or (None,))[0] in (R.WARN, R.CONTACT):
+                self.time_margin(r)
                 return Rezultat('OK', 'in block position')
         # Maximum time: read the positions first (contract): already in position counts.
         if self.t_hidden is None and self.block_check(r)[0]:
+            self.time_margin(r)
             return Rezultat('OK', 'maximum time, but in block position')
         return Rezultat('TIMP_DEPASIT', f'not in block position after {t_max:.0f} s')
+
+    def time_margin(self, r):
+        """Time margin of the block, at the moment the UGV is in the block position: how
+        long the intruder would still need, walking along his path, to reach the alert
+        zone of the depot entrance. Positive: the UGV was in position before he arrived."""
+        d_him = self.block_check(r)[3]
+        if d_him == d_him:                                # not NaN
+            self.proprii['marja_s'] = round((d_him - self.g('depozit_alerta_m')) / self.g('viteza_intrus'), 1)
 
     def cancel_reason(self, r):
         v = self.role(r)
