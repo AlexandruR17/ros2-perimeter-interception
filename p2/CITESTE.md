@@ -49,6 +49,7 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
   - senzorul de gard și detecția lidar sunt înlocuite de detecția emulată a unui intrus scriptat; urmărirea, IFF și alocarea rămân nodurile reale;
   - timpul maxim are un minim de 15 s, pentru că ETA-ul unui UGV apropiat este de câteva secunde;
   - anularea de către operator nu este măsurată în P2;
+  - în CSV, marja de timp a blocării (`marja_s`), cum cere observația la P1: cât timp ar mai fi avut intrusul până la intrarea depozitului când UGV-ul era deja în poziția de blocare;
   - în alocator: angajarea se păstrează cel puțin 4 s și nu se mai predă după WARN/CONTACT (vezi mai sus);
   - în alocator: avertizarea (WARN) pornește când UGV-ul ajunge la 4,5 m de intrus (`warn_distance`), din orice direcție, iar UGV-ul continuă spre punctul de blocare. Sub 3 m, viteza UGV-ului este limitată la 0,8 m/s (`contact_speed`). Înainte, avertizarea venea abia în con, la 3 m. Între detecție și avertizare trece cam 1 s, timp în care UGV-ul și intrusul se apropie cu peste 3 m/s, așa că intrusul ajungea sub 1,5 m de UGV;
   - în Nav2: inflația hărții globale a crescut de la 0,55 m la 1,0 m. Traseul trecea prea aproape de colțurile clădirilor, controllerul tăia colțul la 2 m/s, iar UGV-ul rămânea lipit de clădire („Start occupied”, toate obiectivele abandonate).
@@ -84,7 +85,7 @@ Pașii standard; `1_mediu.sh` compilează singur pachetele din `ws/src` la prima
   - Fără server: `DESCOPERIRE=multicast ./1_mediu.sh` și la fel pentru `2_pas.sh` și `3_esec.sh`.
   - Dacă o rulare anterioară a rămas agățată: `pkill -9 -f "gz sim"; pkill -9 -f fast-discovery; ros2 daemon stop`.
 - Varianta naivă din P1 (referința): `PARAMETRI_PAS="-p mod:=naive"` în `config.sh`.
-- Timpul de pornire pe laptopul meu (WSL2, fără placă dedicată): COMPLETAȚI.
+- Timpul de pornire pe laptopul meu (WSL2, fără placă dedicată): 54 s de la `./1_mediu.sh` până când Nav2 este activ pe ambii UGV (de două ori „Managed nodes are active”).
 
 ## 4. Ce trebuie să vedem
 
@@ -116,27 +117,30 @@ Rulările oficiale, pe laptopul meu, într-o singură sesiune (`rezultate/rulari
 
 | Mărime | Medie | Minim | Maxim |
 |---|---|---|---|
-| `contact_s` (de la ținta ostilă la poziția de blocare), s | 6,9 | 6,3 | 7,9 |
-| `dist_intrus_m` (UGV-intrus la final), m | 1,63 | 1,50 | 1,86 |
-| `min_intrus_depozit_m` (cât s-a apropiat intrusul de depozit), m | 9,97 | 8,97 | 11,10 |
-| `durata_s` (pasul întreg), s | 12,1 | 11,2 | 12,6 |
-| `oprire_s` (până la oprirea confirmată din odometrie), s | 1,7 | 0,9 | 2,7 |
+| `contact_s` (de la ținta ostilă la poziția de blocare), s | 7,0 | 1,7 | 13,6 |
+| `marja_s` (marja de timp a blocării), s | 8,0 | 5,8 | 11,7 |
+| `dist_intrus_m` (UGV-intrus la final), m | 1,68 | 1,53 | 1,77 |
+| `min_intrus_depozit_m` (cât s-a apropiat intrusul de depozit), m | 11,72 | 9,22 | 16,05 |
+| `durata_s` (pasul întreg), s | 11,7 | 6,4 | 17,9 |
+| `oprire_s` (până la oprirea confirmată din odometrie), s | 1,23 | 0,99 | 1,45 |
 
 - În toate cele 5 rulări UGV-ul a fost în con (`in_con`), mai aproape de depozit decât intrusul, oprit, la cel puțin 1,5 m de intrus. Depozitul a fost păzit tot timpul (`paza_ok`).
-- În rularea 2, ținta a fost predată de la LUP-2 la LUP-3 la începutul rulării. LUP-3 păzea la început, de aceea coloana `paza` arată tot LUP-3; LUP-2 a preluat paza.
+- Marja de timp a fost pozitivă în toate cele 5 rulări (minimum 5,8 s): UGV-ul a fost în poziția de blocare cu cel puțin 5,8 s înainte ca intrusul să poată ajunge la intrarea depozitului.
+- În rularea 1, ținta a fost predată de la LUP-2 la LUP-3 la începutul rulării. LUP-3 păzea la început, de aceea coloana `paza` arată tot LUP-3; LUP-2 a preluat paza.
 
 **Eșec:**
-- `pierdut_s` (ținta trece în PIERDUT după ultima detecție): 1,4 s, 1,4 s, 1,51 s;
-- `cautare_s` (căutarea pornește după PIERDUT): 0,1 s, 0,1 s, 0,3 s;
+- `pierdut_s` (ținta trece în PIERDUT după ultima detecție): 1,41 s, 1,4 s, 1,5 s;
+- `cautare_s` (căutarea pornește după PIERDUT): 0,3 s, 0,1 s, 0,1 s;
 - depozitul a fost păzit în toate cele 3 rulări, iar starea sigură a fost confirmată de fiecare dată.
 
 **Comparația cu criteriile din P1:**
 
 | Criteriu P1 | Măsurat | Îndeplinit |
 |---|---|---|
-| contact în cel mult 20 s de la ținta ostilă | maximum 7,9 s | da |
-| distanța minimă de 1,5 m față de intrus | minimum 1,50 m | da |
-| intrusul nu ajunge la intrarea depozitului (2 m) | cel mai aproape 8,97 m | da |
+| contact în cel mult 20 s de la ținta ostilă | maximum 13,6 s | da |
+| UGV-ul în poziția de blocare înainte de sosirea intrusului | marja minimă 5,8 s | da |
+| distanța minimă de 1,5 m față de intrus | minimum 1,53 m | da |
+| intrusul nu ajunge la intrarea depozitului (2 m) | cel mai aproape 9,22 m | da |
 | căutarea pornită în cel mult 2 s după PIERDUT | maximum 0,3 s | da |
 | depozitul păzit tot timpul | 8 din 8 rulări | da |
 
@@ -165,4 +169,4 @@ Coloanele proprii:
 - În P3: misiunea întreagă, cu pașii 1-8, comparația predictiv-naiv pe cel puțin 10 rulări per configurație, soldatul GIR-1 și ocolirea la avertizare.
 
 ## Clipul (opțional)
-COMPLETAȚI: `dovezi/clip.mp4` (durata) sau „nu”.
+Nu.
