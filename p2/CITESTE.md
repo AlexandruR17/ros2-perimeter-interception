@@ -42,6 +42,12 @@ Execuția este făcută de Nav2: acțiunea `/lupN/navigate_to_pose`, cu obiectiv
   Le folosește doar această verificare, nu și nodurile de decizie (testul `test_no_ground_truth.py` din pachet verifică asta).
 - **Timpul maxim:** dublul timpului estimat (ETA din `/fleet/roles`), între 15 s și 60 s.
   La expirare se citesc întâi pozițiile: dacă UGV-ul este deja în poziție, pasul este reușit (ca în P1).
+- **Reacția la anulare (întreruperea pasului):** pasul nu trimite el obiectivele Nav2, deci nu le anulează direct. Când apare o cauză de eșec, pasul se încheie, iar alocatorul anulează obiectivul Nav2 curent (`cancel_goal_async`) și dă UGV-ului rolul următor:
+  - ținta PIERDUTĂ: SEARCH, spre poziția prezisă a intrusului;
+  - legătura radio pierdută: monitorul de la bord (`link_monitor`) oprește UGV-ul, îi limitează viteza și îl duce la cel mai apropiat punct al traseului de patrulare; în starea sigură nu angajează pe nimeni;
+  - celălalt UGV rămâne la pază în toate cazurile.
+
+  Anularea de către operator nu este măsurată în P2.
 - **Starea sigură (`stare_sigura`), verificată, nu presupusă:** depozitul rămâne păzit de un UGV, iar niciun UGV nu este la mai puțin de 1,5 m de intrus.
 - **Pregătirea (`pregateste`, nemăsurată):** se închide incidentul anterior. Predarea către personal (pasul 7) este emulată prin neutralizarea țintei, iar ținta pierdută este închisă de operator (`CLOSE <id>` pe `/c2/ack`). Apoi se așteaptă ca ambii UGV să fie din nou în patrulare, cu fix radio și fără nicio țintă. Pozițiile de start variază, deci rulările nu pornesc identic.
 - **Ce s-a schimbat față de P1:**

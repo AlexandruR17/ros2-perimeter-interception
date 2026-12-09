@@ -40,7 +40,7 @@ for pkg in "$REPO"/perimeter_defense*/; do
     cp -r "$pkg" "$SRC/"
 done
 cp "$REPO/README.md" "$SRC/"
-find "$SRC" -name __pycache__ -type d -prune -exec rm -rf {} +
+find "$SRC" \( -name __pycache__ -o -name .pytest_cache \) -type d -prune -exec rm -rf {} +
 find "$DEST" \( -name '*.sh' -o -name '*.py' -o -name '*.md' \) -print0 | xargs -0 sed -i 's/\r$//'
 chmod +x "$DEST"/*.sh "$DEST"/dovezi/*.sh "$DEST"/noduri/*.py
 rm -rf "$DEST/ws/build" "$DEST/ws/install" "$DEST/ws/log"     # rebuilt by 1_mediu.sh
