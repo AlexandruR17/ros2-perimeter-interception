@@ -175,4 +175,4 @@ Coloanele proprii:
 - În P3: misiunea întreagă, cu pașii 1-8, comparația predictiv-naiv pe cel puțin 10 rulări per configurație, soldatul GIR-1 și ocolirea la avertizare.
 
 ## Clipul (opțional)
-Nu.
+`dovezi/clip.mp4`, 58 s, fără sunet: RViz și terminalul T2. Pornirea mediului, apoi o rulare nominală (`./2_pas.sh 1`: `OK`, confirmat) și una cu eșecul injectat (`./3_esec.sh 1`: `PIERDUT`, căutarea pornită, starea sigură confirmată), în final tabloul din RViz cu ținta capturată și ținta pierdută.
