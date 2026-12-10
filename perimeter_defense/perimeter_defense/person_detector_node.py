@@ -27,11 +27,14 @@ from perimeter_defense.core.clustering import (DetectorParams, detect_people, fu
 from perimeter_defense.core.static_map import StaticMap
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec, to_stamp
 from perimeter_defense_msgs.msg import Detection, DetectionArray
+from perimeter_defense_world.geometry import load_layout
 
 
 class PersonDetectorNode(Node):
     def __init__(self) -> None:
         super().__init__('person_detector')
+        self.declare_parameter('zones_file', '')
+        self.declare_parameter('roi_margin', 1.5)         # m outside the fence still taken into account
         self.declare_parameter('robots', ['lup1'])
         self.declare_parameter('global_frame', 'map')
         self.declare_parameter('map_topic', '/map')
@@ -52,6 +55,16 @@ class PersonDetectorNode(Node):
         self.fusion_radius = float(self.get_parameter('fusion_radius').value)
         self.max_yaw_rate = float(self.get_parameter('max_yaw_rate').value)
         self.yaw_window = float(self.get_parameter('yaw_rate_window').value)
+
+        # Region of interest: the base and a margin around the fence. The static map
+        # covers the base only, while the world around it (farmland, the county road,
+        # the canal) is not mapped, so a return from outside would be explained by
+        # nothing and look like a person. Returns beyond the fence are dropped before
+        # the consistency check and before clustering.
+        layout = load_layout(self.get_parameter('zones_file').value or None)
+        margin = float(self.get_parameter('roi_margin').value)
+        self.roi_min = (layout.fence_min[0] - margin, layout.fence_min[1] - margin)
+        self.roi_max = (layout.fence_max[0] + margin, layout.fence_max[1] + margin)
 
         self.static_map: Optional[StaticMap] = None
         self.tf_buffer = Buffer()
@@ -88,6 +101,14 @@ class PersonDetectorNode(Node):
                 out.append((pose[0], pose[1]))
         return out
 
+    def inside_roi(self, points_map):
+        """Returns inside the region of interest, in scan order."""
+        if len(points_map) == 0:
+            return points_map
+        keep = ((points_map[:, 0] >= self.roi_min[0]) & (points_map[:, 0] <= self.roi_max[0])
+                & (points_map[:, 1] >= self.roi_min[1]) & (points_map[:, 1] <= self.roi_max[1]))
+        return points_map[keep]
+
     def on_scan(self, msg: LaserScan, robot: str) -> None:
         if self.static_map is None:
             return
@@ -103,7 +124,7 @@ class PersonDetectorNode(Node):
                 return
         pts, _ = scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment,
                                 max(msg.range_min, self.params.min_range), msg.range_max)
-        pts_map = transform_points(pts, *sensor)
+        pts_map = self.inside_roi(transform_points(pts, *sensor))
         consistency = map_consistency(pts_map, (sensor[0], sensor[1]), self.params,
                                       self.static_map.is_static)
         if consistency is not None and consistency < self.params.min_map_consistency:
