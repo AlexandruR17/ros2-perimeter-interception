@@ -26,7 +26,9 @@ person_detector:
     max_width: 0.9
     static_margin: 0.35       # m, returns closer to the static map are walls ...
     static_margin_per_m: 0.035  # ... plus this per metre of range (AMCL heading error)
-    robot_exclusion: 1.0      # m, returns around own robots (body + localization error)
+    robot_exclusion: 0.6      # m, returns around own robots (body half-diagonal 0.33 m +
+                              # localization error). Must stay below the contact distance of
+                              # 1 m, or the robot blinds itself to the person it has just caught.
     centroid_offset: 0.1      # m, lidar sees the near surface of the body
     consistency_range: 15.0   # m, returns used for the localization consistency check
     min_map_consistency: 0.6  # fraction the static map must explain, else the scan is ignored
