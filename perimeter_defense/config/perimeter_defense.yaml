@@ -9,11 +9,10 @@ fence_sensor:
 person_detector:
   ros__parameters:
     rate: 10.0
-    # Localization map (fence posts only): the lidar sees through the fence mesh,
-    # so the navigation map, where the fence is a solid wall, leaves every return
-    # beyond the fence unexplained - walls outside look like people and the scan
-    # fails the consistency check.
-    map_topic: /map_localization
+    # Navigation map, where the fence is a solid wall: the lidar does see the fence
+    # mesh, so a posts-only map leaves those returns unexplained and a robot
+    # patrolling along the fence fails the consistency check.
+    map_topic: /map
     max_scan_age: 0.3
     fusion_radius: 0.8        # m, detections of several robots merged
     max_yaw_rate: 0.8         # rad/s, scans taken while the robot turns faster are dropped (heading lag)
