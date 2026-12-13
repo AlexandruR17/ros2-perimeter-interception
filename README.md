@@ -375,6 +375,16 @@ log in `~/fob3_last.log`):
 ~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh rviz:=false # dashboard only
 ```
 
+Before a launch started by hand, stop what the previous run left behind.
+Ctrl+C does not always take Gazebo, the Gazebo/ROS bridges and the discovery
+server with it; the next run then waits for ever on `Waiting messages on
+topic [/lup2/robot_description]`, or fails at once because UDP port 11811 is
+taken. `run_sim.sh` does this itself:
+
+```bash
+~/fob3_ws/src/ros2-perimeter-interception/scripts/stop_sim.sh
+```
+
 The navigation stack of each robot runs as components of one process
 (composition), with the Smac 2D planner and the Nav2 velocity smoother.
 Three robots run about 50 ROS processes without composition. On WSL2 the default multicast

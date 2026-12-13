@@ -5,8 +5,9 @@
 #   ROBOTS=lup2 .../run_sim.sh                                              # one robot
 #   .../run_sim.sh mode:=naive rviz:=false                                  # extra launch arguments
 #
-# 1. stops whatever a previous run left behind (Gazebo, discovery servers,
-#    RViz, ROS daemon) and removes stale Fast DDS shared memory files;
+# 1. stops whatever a previous run left behind (Gazebo, the Gazebo/ROS bridges,
+#    discovery servers, RViz, ROS daemon) and removes stale Fast DDS shared
+#    memory files, through scripts/stop_sim.sh;
 # 2. clears DDS settings exported by hand in the shell;
 # 3. starts the launch with a Fast DDS discovery server on a free port, so
 #    the ~50 processes of three robots all find each other;
@@ -25,11 +26,7 @@ REPORT=${REPORT:-$HOME/fob3_startup.txt}
 VERBOSE=${VERBOSE:-0}
 
 echo "[1/4] stopping leftovers of previous runs"
-for p in "gz sim" "fast-discovery" "fastdds discovery" "rviz2" "_ros2_daemon"; do
-    pkill -9 -f "$p" 2>/dev/null
-done
-sleep 1
-rm -f /dev/shm/fastrtps_* /dev/shm/sem.fastrtps_* /dev/shm/fastdds_* /dev/shm/sem.fastdds_* 2>/dev/null
+"$SCRIPT_DIR/stop_sim.sh" | sed 's/^/      /'
 
 echo "[2/4] clearing DDS settings of this shell"
 unset FASTDDS_BUILTIN_TRANSPORTS ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT RMW_FASTRTPS_USE_QOS_FROM_XML
