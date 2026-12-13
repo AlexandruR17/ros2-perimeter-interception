@@ -74,7 +74,7 @@ class Pas(PasMasurat):
     NUME = 'interceptare'
     COLOANE_PROPRII = ['intrus', 'mod', 'robot', 'cerut', 'paza', 'tinta', 'eta_s', 'timp_max_s', 'contact_s',
                        'marja_s', 'dist_intrus_m', 'intrus_depozit_m', 'min_intrus_depozit_m', 'in_con',
-                       'oprit', 'oprire_s', 'paza_ok', 'pierdut_s', 'cautare_s']
+                       'oprit', 'oprire_s', 'paza_ok', 'pierdut_s', 'cautare_s', 'roluri']
 
     def configureaza(self):
         p = self.declare_parameter
@@ -458,6 +458,9 @@ class Pas(PasMasurat):
 
     def verifica(self, rez):
         r = self.engaged
+        # Who held which role, and when: a UGV called away from the intruder by the
+        # allocator shows up here and nowhere else.
+        self.proprii['roluri'] = self.roles_text()
         ok, d, cone, d_depot = self.block_check(r) if r else (False, float('nan'), False, float('nan'))
         self.proprii.update(paza=self.guard_seen or '', dist_intrus_m=round(d, 2),
                             intrus_depozit_m=round(d_depot, 2), in_con=cone,
