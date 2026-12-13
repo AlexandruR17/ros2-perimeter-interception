@@ -17,7 +17,10 @@ Predictive mode:
   - robots left over FLANK the most urgent tracked threat (or BLOCK for an
     alert).
   - hysteresis: the previous assignment is kept unless the new one is better
-    by more than max(switch_abs, switch_rel * cost).
+    by more than max(switch_abs, switch_rel * cost). When two or more robots
+    would change the threat they engage (they trade roles), switch_abs_swap
+    applies instead, which is much larger: both robots throw away the way they
+    have already driven, so the gain has to be worth two interrupted approaches.
 Naive mode: every robot ENGAGEs the threat closest to it, nobody guards.
 """
 
@@ -44,6 +47,9 @@ class ThreatInfo:
 class RoleParams:
     switch_abs: float = 1.0     # s, minimum improvement to change the assignment
     switch_rel: float = 0.15
+    switch_abs_swap: float = 8.0    # s, minimum improvement when two or more robots
+                                    # change the threat they engage (they trade roles
+                                    # and both throw away the way they already drove)
     infeasible_penalty: float = 30.0   # s added when the robot cannot intercept
 
 
@@ -68,8 +74,12 @@ def allocate(robots: Sequence[str], threats: Sequence[ThreatInfo],
 
     if previous is not None:
         prev_cost = _cost_of(previous, robots, targets, engage_time, guard_time)
-        if prev_cost is not None and prev_cost <= best_cost + max(p.switch_abs, p.switch_rel * best_cost):
-            best = {r: v for r, v in previous.items() if v[0] in (ENGAGE, GUARD)}
+        kept = {r: v for r, v in previous.items() if v[0] in (ENGAGE, GUARD)}
+        was, now = _engaged_by(kept), _engaged_by(best)
+        moved = sum(1 for r in robots if was.get(r) != now.get(r))
+        switch_abs = p.switch_abs if moved < 2 else max(p.switch_abs, p.switch_abs_swap)
+        if prev_cost is not None and prev_cost <= best_cost + max(switch_abs, p.switch_rel * best_cost):
+            best = kept
 
     out = dict(best)
     rest = [r for r in robots if r not in out]
@@ -77,6 +87,11 @@ def allocate(robots: Sequence[str], threats: Sequence[ThreatInfo],
     for r in rest:
         out[r] = (FLANK if lead.tracked else BLOCK, lead.id)
     return out
+
+
+def _engaged_by(assignment: Assignment) -> Dict[str, int]:
+    """Robot -> threat it engages, for the robots that engage one."""
+    return {r: tid for r, (role, tid) in assignment.items() if role == ENGAGE}
 
 
 def _best_assignment(robots: Sequence[str], targets: Sequence[ThreatInfo],

@@ -42,7 +42,10 @@ holding or escorting a captured person get a role:
 Predictive mode keeps one robot on GUARD while two robots are available,
 assigns robots to the most urgent threats (time to the objective) with the
 minimum total interception time, and gives the rest FLANK / BLOCK, with
-hysteresis against role flapping. Naive mode sends every robot after the
+hysteresis against role flapping: a change by a single robot needs a gain of
+role_switch_abs, while two robots trading the threats they engage needs
+role_switch_abs_swap, which is much larger because both of them drop the
+approach they had already driven. Naive mode sends every robot after the
 threat closest to it. A guard or flanker that comes within
 neutralize_distance of a hostile person captures him.
 
@@ -217,6 +220,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('search_lead', 2.0)          # s ahead on the prediction of a LOST track
         self.declare_parameter('role_switch_abs', 1.0)      # s, hysteresis of the role assignment
         self.declare_parameter('role_switch_rel', 0.15)
+        self.declare_parameter('role_switch_abs_swap', 8.0)  # s, hysteresis of a role trade
         self.declare_parameter('role_min_hold', 4.0)        # s, an engagement is kept at least this long
         self.declare_parameter('infeasible_penalty', 30.0)  # s added when a robot cannot intercept
         # contain mode (P1 mission)
@@ -279,6 +283,7 @@ class InterceptorAllocatorNode(Node):
         self.role_params = roles.RoleParams(
             switch_abs=float(self.get_parameter('role_switch_abs').value),
             switch_rel=float(self.get_parameter('role_switch_rel').value),
+            switch_abs_swap=float(self.get_parameter('role_switch_abs_swap').value),
             infeasible_penalty=float(self.get_parameter('infeasible_penalty').value))
         self.objective: XY = layout.objective_target
         self.objective_tree = None

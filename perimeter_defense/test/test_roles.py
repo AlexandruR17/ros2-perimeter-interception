@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from perimeter_defense.core.roles import (BLOCK, ENGAGE, FLANK, GUARD, ThreatInfo, allocate,
-                                          point_along)
+from perimeter_defense.core.roles import (BLOCK, ENGAGE, FLANK, GUARD, RoleParams, ThreatInfo,
+                                          allocate, point_along)
 
 # Robots on a line: A near the threat, C near the objective.
 ENGAGE_T = {('A', 1): 2.0, ('B', 1): 5.0, ('C', 1): 9.0,
@@ -55,13 +55,42 @@ def test_naive_everyone_to_closest_threat_no_guard():
 
 def test_hysteresis_keeps_previous_unless_much_better():
     prev = {'B': (ENGAGE, 1), 'C': (GUARD, 0), 'A': (FLANK, 1)}
+    threats = [ThreatInfo(1, True, 10.0)]
+    no_swap_margin = RoleParams(switch_abs_swap=0.0)
     # B is 3 s slower than A on threat 1: switch.
-    assert allocate(['A', 'B', 'C'], [ThreatInfo(1, True, 10.0)], et, gt, previous=prev)['A'] == (ENGAGE, 1)
+    out = allocate(['A', 'B', 'C'], threats, et, gt, previous=prev, params=no_swap_margin)
+    assert out['A'] == (ENGAGE, 1)
     # Only 0.5 s slower: keep B.
     close = dict(ENGAGE_T)
     close[('B', 1)] = 2.5
-    out = allocate(['A', 'B', 'C'], [ThreatInfo(1, True, 10.0)], lambda r, t: close[(r, t)], gt, previous=prev)
+    out = allocate(['A', 'B', 'C'], threats, lambda r, t: close[(r, t)], gt, previous=prev,
+                   params=no_swap_margin)
     assert out['B'] == (ENGAGE, 1)
+
+
+def test_trading_the_engagement_needs_the_swap_margin():
+    """Two robots can only trade ENGAGE and GUARD with each other; both would
+    throw away their approach, so the small margin must not be enough."""
+    prev = {'B': (ENGAGE, 1), 'C': (GUARD, 0), 'A': (FLANK, 1)}
+    threats = [ThreatInfo(1, True, 10.0)]
+    # The same 3 s gain as above is below the default 8 s swap margin: B keeps the threat.
+    out = allocate(['A', 'B', 'C'], threats, et, gt, previous=prev)
+    assert out['B'] == (ENGAGE, 1) and out['C'] == (GUARD, 0)
+    # A gain above the swap margin still moves the engagement.
+    slow_b = dict(ENGAGE_T)
+    slow_b[('B', 1)] = 11.0
+    out = allocate(['A', 'B', 'C'], threats, lambda r, t: slow_b[(r, t)], gt, previous=prev)
+    assert out['A'] == (ENGAGE, 1)
+
+
+def test_change_of_guard_alone_keeps_the_small_margin():
+    """Only the guard changes, no interceptor drops its threat: the guard point is
+    a fixed place and the new guard is nearer, so the small margin applies."""
+    prev = {'A': (ENGAGE, 1), 'B': (GUARD, 0), 'C': (FLANK, 1)}
+    far_b = {'A': 9.0, 'B': 9.0, 'C': 1.0}
+    out = allocate(['A', 'B', 'C'], [ThreatInfo(1, True, 10.0)], et, lambda r: far_b[r],
+                   previous=prev, params=RoleParams(switch_abs_swap=30.0))
+    assert out['A'] == (ENGAGE, 1) and out['C'] == (GUARD, 0)
 
 
 def test_point_along():
