@@ -106,7 +106,9 @@ class MisiuneFOB3(Misiune):
 
         self.interceptare = self.adauga_pas(Pas)
         self.predare = self.adauga_pas(PasPredare)
-        self.activeaza_navigatie()        # for the preparation of the mission (not measured)
+        # No activeaza_navigatie() here: Nav2 runs per robot (/lupN/navigate_to_pose), there is no
+        # action server in the mission's own namespace, and the mission never drives a robot itself
+        # -- it orders the fleet on /c2/tasking and the allocator sends the goals.
 
         self.tracks, self.t_tracks = {}, None
         self.roles = {}                   # robot -> (role, track, t)
