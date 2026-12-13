@@ -42,11 +42,12 @@ The P1 contract of step 5, as code:
   stare_sigura() the safe state of the contract is checked, not assumed: the depot
                  is guarded and no UGV is closer than 1.5 m to the intruder
 """
+import json
 import math
 
 import numpy as np
 from nav_msgs.msg import OccupancyGrid, Odometry
-from geometry_msgs.msg import Pose, PoseStamped
+from geometry_msgs.msg import Pose
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String, UInt32
 from tf2_msgs.msg import TFMessage
@@ -104,9 +105,11 @@ class Pas(PasMasurat):
         self.fix_t = {}                   # callsign -> t of the last transponder fix
         self.truth = {}                   # robot -> (x, y) true position
         self.truth_t = {}
-        self.intruder = None              # true position of the intruder (script)
+        self.intrusi = {}                 # id -> (x, y, state), the truth of the emulator
+        self.intruder = None              # true position of the intruder of this task
         self.intruder_t = None
         self.intruder_state = ''
+        self.target = None                # track the step is about
         self.t_hidden = None              # moment the intruder hid (failure)
         self.seen_ids = set()
         self.engaged = None               # robot whose odometry feeds oprire_confirmata()
@@ -126,8 +129,7 @@ class Pas(PasMasurat):
         self.create_subscription(RoleAssignment, '/fleet/roles', self.on_role, 20)
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
         self.create_subscription(Transponder, '/fleet/transponders', self.on_fix, 50)
-        self.create_subscription(PoseStamped, '/sim/emulated/intruder_pose', self.on_intruder, 10)
-        self.create_subscription(String, '/sim/emulated/intruder_state', self.on_intruder_state, 10)
+        self.create_subscription(String, '/sim/emulated/intrusi', self.on_adevar, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)
@@ -176,14 +178,37 @@ class Pas(PasMasurat):
         if r == self.engaged:
             self._cb_odom(m)              # speed for oprire_confirmata() of the kit
 
-    def on_intruder(self, m):
-        self.intruder = (m.pose.position.x, m.pose.position.y)
-        self.intruder_t = self.secunde()
-
-    def on_intruder_state(self, m):
-        if m.data == 'hidden' and self.intruder_state != 'hidden':
+    def on_adevar(self, m):
+        """Where every intruder of the scenario is, from the emulator. A mission has several of
+        them walking at the same time, so the step follows the one of its own task."""
+        try:
+            date = json.loads(m.data)
+        except ValueError:
+            return
+        self.intrusi = {k: (v['x'], v['y'], v['stare']) for k, v in date.items()
+                        if isinstance(v, dict) and 'x' in v}
+        cine = self.intrus_curent()
+        if cine is None:
+            return
+        x, y, stare = self.intrusi[cine]
+        self.intruder, self.intruder_t = (x, y), self.secunde()
+        if stare == 'hidden' and self.intruder_state != 'hidden':
             self.t_hidden = self.secunde()
-        self.intruder_state = m.data
+        self.intruder_state = stare
+
+    def intrus_curent(self):
+        """The intruder the step is about: the one named by the task; on its own (outside a
+        mission) the one walking closest to the target track."""
+        if self.sarcina and self.sarcina.get('id') in self.intrusi:
+            return self.sarcina['id']
+        vii = {k: v for k, v in self.intrusi.items() if v[2] not in ('waiting', 'removed')}
+        if not vii:
+            return None
+        t = self.tracks.get(self.target)
+        if t is not None:
+            aici = (t.position.x, t.position.y)
+            return min(vii, key=lambda k: math.dist(aici, vii[k][:2]))
+        return sorted(vii)[0]
 
     def on_map(self, m):
         info = m.info
@@ -260,6 +285,9 @@ class Pas(PasMasurat):
         return self.sarcina.get('track') or None, self.sarcina.get('robot') or None
 
     def pregateste(self):
+        self.engaged, self.t_hidden, self.t_lost = None, None, None
+        self.guard_seen, self.guard_missing, self.min_depot = None, 0.0, float('inf')
+        self.t_exec, self.role_log = None, []
         if self.in_misiune:
             return True              # P3: the start state of a mission is prepared by the mission
         # End of the previous incident (not measured): the personnel took the intruder
@@ -270,9 +298,6 @@ class Pas(PasMasurat):
         for i in sorted(self.seen_ids):
             self.ack_pub.publish(String(data=f'CLOSE {i}'))
         self.seen_ids.clear()
-        self.engaged, self.t_hidden, self.t_lost = None, None, None
-        self.guard_seen, self.guard_missing, self.min_depot = None, 0.0, float('inf')
-        self.t_exec, self.role_log = None, []
 
         closed = {}
 
