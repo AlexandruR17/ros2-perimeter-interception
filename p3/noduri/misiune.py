@@ -62,6 +62,7 @@ from nav_msgs.msg import OccupancyGrid
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String, UInt32
 
+from perimeter_defense.core.contain import heading_point
 from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense_msgs.msg import RoleAssignment, Track, TrackArray, Transponder
 from perimeter_defense_world.geometry import load_layout
@@ -120,6 +121,8 @@ class MisiuneFOB3(Misiune):
         self.fara_estimare = 0
         self.drum = {}                    # robot -> metres driven, from the transponders
         self.grid, self.camp_obiectiv = None, None
+        self.arbore_obiectiv = None       # shortest paths of everyone towards the depot
+        self.campuri = {}                 # block point -> driving distance to every cell
 
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
         self.create_subscription(RoleAssignment, '/fleet/roles', self.on_role, 20)
@@ -165,7 +168,9 @@ class MisiuneFOB3(Misiune):
                                  inflation=0.3, bounds=self.fence)
         arbore = self.grid.path_tree(self.objective)
         if arbore is not None:
+            self.arbore_obiectiv = arbore
             self.camp_obiectiv = arbore[0].reshape(self.grid.rows, self.grid.cols)
+        self.campuri = {}
 
     # -- the situation, as the mission estimates it ---------------------------
     def pozitia_ugv(self, robot):
@@ -208,13 +213,29 @@ class MisiuneFOB3(Misiune):
                                    f'vazut la {d:.1f} m de bresa')
 
     def punct_blocare(self, poz):
-        """The point block_standoff metres in front of him on his way to the objective."""
+        """The point block_standoff metres in front of him on the way he will walk.
+
+        On the map, not in a straight line: between the intruder and the depot there are
+        buildings, and the place to wait for him is on his path around them."""
+        if self.grid is not None and self.arbore_obiectiv is not None:
+            cale = self.grid.path_to_goal(self.arbore_obiectiv, poz)
+            if len(cale) >= 2:
+                return heading_point([poz] + cale[1:], self.g('block_standoff'))
         dx, dy = self.objective[0] - poz[0], self.objective[1] - poz[1]
         d = math.hypot(dx, dy)
         if d < 1e-6:
             return poz
         k = min(1.0, self.g('block_standoff') / d)
         return (poz[0] + dx * k, poz[1] + dy * k)
+
+    def camp_spre(self, tinta):
+        """Driving distance from every cell to the block point, computed once per decision."""
+        if self.grid is None:
+            return None
+        cheie = (round(tinta[0], 1), round(tinta[1], 1))
+        if cheie not in self.campuri:
+            self.campuri[cheie] = self.grid.distances_from(tinta)
+        return self.campuri[cheie]
 
     def t_pana_la_obiectiv(self, t):
         """Estimated seconds until he reaches the depot: driving distance on the map over
@@ -231,14 +252,19 @@ class MisiuneFOB3(Misiune):
     def eta_ugv(self, robot, poz_intrus):
         """Estimated seconds for a UGV to reach the block position in front of him.
 
-        A straight line with a detour factor plus a turn: the exact path over the map is
-        computed by the allocator, and the difference between the two is the uncertainty
-        this decision carries."""
+        The distance is the one it has to drive on the map, around the buildings, so that
+        a UGV standing near the intruder with a hangar between them is not taken for the
+        closer one. The speed and the turn are estimates: that is the uncertainty this
+        decision carries. Without a map yet, a straight line with a detour factor."""
         me = self.pozitia_ugv(robot)
         if me is None:
             return decizie.NECUNOSCUT
         tinta = self.punct_blocare(poz_intrus)
-        return (math.dist(me, tinta) * self.g('ocol')) / self.g('viteza_planificare') + self.g('rotire_s')
+        camp = self.camp_spre(tinta)
+        d = self.grid.lookup(camp, me) if camp is not None else math.inf
+        if not math.isfinite(d):
+            d = math.dist(me, tinta) * self.g('ocol')
+        return d / self.g('viteza_planificare') + self.g('rotire_s')
 
     def flota(self):
         """The UGVs as the decision sees them: available and who is guarding."""
@@ -261,6 +287,7 @@ class MisiuneFOB3(Misiune):
         if not exista():
             self.get_logger().info('astept prima amenintare urmarita ...')
             self.asteapta_conditie(exista, self.g('asteptare_alarma_s'))
+        self.campuri = {}                 # the UGVs and the intruders have moved
         vii = self.amenintari_vii()
         lista = []
         for s in ramase:
