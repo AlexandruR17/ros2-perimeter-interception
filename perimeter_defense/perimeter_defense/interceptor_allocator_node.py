@@ -1183,6 +1183,13 @@ class InterceptorAllocatorNode(Node):
         status = getattr(result, 'status', GoalStatus.STATUS_UNKNOWN)
         if seq != r.goal_seq:
             return
+        if r.role in (RoleAssignment.WARN, RoleAssignment.CONTACT):
+            # The robot already stands in front of the man: the block point is inside the
+            # costmap footprint he himself casts, so Nav2 has nowhere to plan to and
+            # aborts. That is the robot being where it should be, not a navigation
+            # failure, and counting it sent the robot back to the guard point over and
+            # over while it held contact.
+            return
         if status == GoalStatus.STATUS_SUCCEEDED:
             r.nav_failures = 0
         elif status == GoalStatus.STATUS_ABORTED and handle is r.goal_handle:
