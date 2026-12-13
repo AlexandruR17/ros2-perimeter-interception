@@ -74,6 +74,10 @@ def _launch(context, *args, **kwargs):
     callsigns = [load_layout().soldiers[s].callsign for s in soldiers]
     emulated = g('perception') == 'emulated'
     intruders = [] if emulated else ['intruder1']
+    # With perception:=emulated the intruders are not Gazebo actors, but a soldier still has
+    # to find the one he is sent to: the emulator publishes its people under these names on
+    # /sim/actors/<name>/pose and /sim/actors/<name>/state, the topics the soldier reads.
+    emulated_names = [n for n in g('emulated_intruders').split(',') if n]
     actors = ','.join([f'{i}:north_breach' for i in intruders] + [f'{s}:soldier' for s in soldiers])
     # Transport UGVs take captured persons over (not with soldiers, who escort them).
     transports = [] if soldiers else [t for t in g('transports').split(',') if t and t != 'none']
@@ -136,7 +140,9 @@ def _launch(context, *args, **kwargs):
         actions.append(include('dashboard.launch.py', dashboard_args))
     if soldiers:
         actions.append(TimerAction(period=3.0, actions=[
-            include('soldiers.launch.py', {'soldiers': ','.join(soldiers), 'intruders': 'intruder1'})]))
+            include('soldiers.launch.py', {
+                'soldiers': ','.join(soldiers),
+                'intruders': ','.join(intruders or emulated_names) or 'intruder1'})]))
     if g('discovery_server').lower() == 'true':
         port = g('discovery_port')
         # The server binary itself: the 'fastdds discovery' wrapper does not pass Ctrl+C on,
@@ -188,6 +194,10 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('engagement', default_value='contain',
                               description='contain (P1: block, warn, keep contact, hand over to a soldier) '
                                           'or capture (earlier behaviour)'),
+        DeclareLaunchArgument('emulated_intruders', default_value='',
+                              description='with perception:=emulated, the names of the intruders the '
+                                          'external emulator publishes, so the soldiers can see them '
+                                          '(e.g. I1,I2,I3)'),
         DeclareLaunchArgument('qrf', default_value='true',
                               description='quick reaction soldier GIR-1 at the detention building'),
         DeclareLaunchArgument('on_warning', default_value='stop',

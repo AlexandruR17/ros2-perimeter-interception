@@ -65,6 +65,14 @@ would let him pass).
 Robot positions come from the robots' own localization (TF), threats from
 /threats/tracks; no ground truth is used.
 
+The C2 can task the fleet on /c2/tasking: "ENGAGE <track> [ugv]" puts a track
+first in the ranking and, when a UGV is named, gives that track to that UGV;
+"CLEAR" hands the ranking back to this node. A fresh tasking is an order, so
+it is not weighed against the role hysteresis. Everything else stays as it is:
+the objective is guarded by the UGV that is left, the goals are planned and
+resent here, and the contain behaviour does not change. Without any tasking
+message the node ranks the threats itself, as before.
+
 Engagement (parameter 'engagement'):
   capture  the behaviour above: the robot that reaches the person captures him.
   contain  (default, P1 mission) the robot never captures (core/contain.py).
@@ -321,6 +329,8 @@ class InterceptorAllocatorNode(Node):
         self.lost_guard: Dict[int, Tuple[XY, float]] = {}   # lost track -> (last position, since)
         self.handover_asked: Dict[int, float] = {}          # track -> time HANDOVER_READY was raised
         self.handover_ok: set = set()                       # tracks the operator confirmed
+        self.tasking: Dict[int, str] = {}                   # C2 tasking: track -> UGV ('' = any)
+        self.tasking_new = False                            # the tasking changed: no hysteresis this tick
         self.objective_alerted: set = set()
         self.alert_seq = 0
         self.grid: Optional[GeodesicGrid] = None
@@ -372,6 +382,7 @@ class InterceptorAllocatorNode(Node):
         self.heartbeat_pub = self.create_publisher(Header, '/fleet/heartbeat', 10)
         self.create_subscription(Transponder, '/fleet/transponders', self.on_transponder, 50)
         self.create_subscription(String, '/c2/ack', self.on_ack, 10)
+        self.create_subscription(String, '/c2/tasking', self.on_tasking, 10)
         self.create_timer(float(gp('heartbeat_period')), self.heartbeat)
         self.add_on_set_parameters_callback(self.on_parameters)
         self.create_timer(float(self.get_parameter('period').value), self.tick)
@@ -470,6 +481,34 @@ class InterceptorAllocatorNode(Node):
             self.lost_guard.pop(tid, None)
             self.memory.entries.pop(tid, None)
             self.get_logger().warn(f'operator closed lost track T{tid}')
+
+    def on_tasking(self, msg: String) -> None:
+        """Tasking from the C2: 'ENGAGE <track> [ugv]' puts a track first and, when a UGV is
+        named, gives it to that UGV; 'CLEAR' gives the ranking back to this node.
+
+        The C2 (in P3, the mission) decides which incident is dealt with next and by whom;
+        this node keeps doing the rest: the objective stays guarded with the UGV that is
+        left, the goals are planned and resent, and the contain behaviour is unchanged."""
+        words = msg.data.strip().split()
+        if not words:
+            return
+        verb = words[0].upper()
+        if verb == 'CLEAR':
+            if self.tasking:
+                self.get_logger().warn('C2 tasking cleared')
+            self.tasking, self.tasking_new = {}, True
+            return
+        if verb != 'ENGAGE' or not (2 <= len(words) <= 3) or not words[1].lstrip('Tt').isdigit():
+            self.get_logger().warn(f'/c2/tasking: "{msg.data}" not understood (ENGAGE <id> [ugv] or CLEAR)')
+            return
+        tid = int(words[1].lstrip('Tt'))
+        robot = words[2] if len(words) == 3 else ''
+        if robot and robot not in self.robots:
+            self.get_logger().warn(f'/c2/tasking: unknown UGV "{robot}"')
+            return
+        if self.tasking.get(tid) != robot or tid not in self.tasking:
+            self.get_logger().warn(f'C2 tasking: T{tid}' + (f' to {robot}' if robot else ''))
+        self.tasking, self.tasking_new = {tid: robot}, True
 
     def raise_alert(self, kind: int, severity: int, r: Optional[RobotState], t: Optional[Track],
                     pos: Optional[XY], text: str, track_id: int = 0) -> None:
@@ -827,13 +866,18 @@ class InterceptorAllocatorNode(Node):
         # An alert whose intruder a robot already took over on the lidar is the same person.
         targets = [t for t in threats if (self.engageable(t) or t.id in engaged)
                    and self.aliases.get(t.id) not in engaged]
-        infos = [roles.ThreatInfo(t.id, t.state != Track.STATE_ALERT, self.time_to_objective(t)) for t in targets]
-        lead = min(targets, key=self.time_to_objective, default=None)
+        self.tasking = {i: r for i, r in self.tasking.items() if i in self.tracks}
+        infos = [roles.ThreatInfo(t.id, t.state != Track.STATE_ALERT, self.tasked_time(t)) for t in targets]
+        lead = min(targets, key=self.tasked_time, default=None)
         guard_goal = self.guard_point(lead) if lead is not None else None
         by_id = {t.id: t for t in targets}
         table: Dict[Tuple[str, int], float] = {}
 
         def engage_time(name: str, tid: int) -> float:
+            want = self.tasking.get(tid)
+            if want:
+                # The C2 named the UGV for this track: every other pairing is expensive.
+                return 0.0 if name == want else 10.0 * self.role_params.infeasible_penalty
             if (name, tid) not in table:
                 table[(name, tid)] = self.engage_time(self.robots[name], by_id[tid])
             return table[(name, tid)]
@@ -842,6 +886,11 @@ class InterceptorAllocatorNode(Node):
             return self.driving_distance(self.robots[name], guard_goal) / self.planning_speed
 
         previous = {r.name: (r.task, r.track_id if r.task == roles.ENGAGE else 0) for r in free if r.task}
+        if self.tasking_new:
+            # A fresh C2 tasking is an order, not a small improvement: it is not weighed
+            # against the hysteresis that keeps the roles steady between two ticks.
+            previous, self.tasking_new = None, False
+            self.engage_hold_until = -math.inf
         params = self.role_params
         now = self.now_s()
         contact = any(r.task == roles.ENGAGE and r.role in (RoleAssignment.WARN, RoleAssignment.CONTACT)
@@ -905,6 +954,11 @@ class InterceptorAllocatorNode(Node):
                 self.guard(r, guard_goal)
             elif r.task in (roles.FLANK, roles.BLOCK):
                 self.flank(r)
+
+    def tasked_time(self, t: Track) -> float:
+        """Ranking of a threat: its time to the objective, far lower when the C2 tasked it."""
+        v = self.time_to_objective(t)
+        return v - 1e4 if int(t.id) in self.tasking else v
 
     def time_to_objective(self, t: Track) -> float:
         """Priority of a threat: time to walk to the objective, at least at assumed_speed."""
