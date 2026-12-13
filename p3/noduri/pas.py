@@ -508,7 +508,9 @@ class Pas(PasMasurat):
         search = round(self.secunde() - t_lost, 2) if found else ''
         self.proprii.update(pierdut_s=lost, cautare_s=search,
                             paza_ok=self.proprii['paza_ok'] and guard_ok[0])
-        motiv = (f'target lost: LOST {lost} s after the last detection, '
+        cum = (f'LOST {lost} s after the last detection' if lost != ''
+               else 'the tracker dropped the target, no failure was injected')
+        motiv = (f'target lost: {cum}, '
                  + (f'search {search} s after LOST' if found else
                     f'no search within {self.g("asteptare_cautare_s")} s')
                  + f', depot guarded: {"yes" if self.proprii["paza_ok"] else "NO"}')
