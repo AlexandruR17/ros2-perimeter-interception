@@ -506,9 +506,11 @@ class InterceptorAllocatorNode(Node):
         if robot and robot not in self.robots:
             self.get_logger().warn(f'/c2/tasking: unknown UGV "{robot}"')
             return
-        if self.tasking.get(tid) != robot or tid not in self.tasking:
+        if self.tasking != {tid: robot}:
+            # Only a change is an order. The C2 repeats its order while the incident lasts,
+            # and repeating it must not keep clearing the hysteresis tick after tick.
             self.get_logger().warn(f'C2 tasking: T{tid}' + (f' to {robot}' if robot else ''))
-        self.tasking, self.tasking_new = {tid: robot}, True
+            self.tasking, self.tasking_new = {tid: robot}, True
 
     def raise_alert(self, kind: int, severity: int, r: Optional[RobotState], t: Optional[Track],
                     pos: Optional[XY], text: str, track_id: int = 0) -> None:

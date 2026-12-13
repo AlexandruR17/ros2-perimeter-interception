@@ -397,9 +397,17 @@ class Pas(PasMasurat):
         self.get_logger().info(f'{r} engaged on T{self.roles[r][1]}, ETA {eta:.1f} s, maximum time {t_max:.0f} s')
         t0 = self.secunde()
         last = t0
+        repetat = t0
         while self.secunde() - t0 <= t_max:
             self.asteapta(0.1)
             now = self.secunde()
+            if cerut is not None and now - repetat >= 1.0:
+                # The order stands while the incident lasts. Without repeating it, anything
+                # that drops the tasking (a track the allocator loses for a tick) hands the
+                # ranking back to the fleet, and it traded the engagement of a UGV that was
+                # already holding contact with the intruder.
+                repetat = now
+                self.tasking_pub.publish(String(data=f'ENGAGE T{cerut} {ugv or ""}'.strip()))
             g = self.guard()                              # any UGV on GUARD: the depot is guarded
             if g:
                 if self.guard_seen is None:
