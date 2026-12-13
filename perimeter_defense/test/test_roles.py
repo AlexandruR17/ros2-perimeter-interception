@@ -55,13 +55,36 @@ def test_naive_everyone_to_closest_threat_no_guard():
 
 def test_hysteresis_keeps_previous_unless_much_better():
     prev = {'B': (ENGAGE, 1), 'C': (GUARD, 0), 'A': (FLANK, 1)}
-    # B is 3 s slower than A on threat 1: switch.
-    assert allocate(['A', 'B', 'C'], [ThreatInfo(1, True, 10.0)], et, gt, previous=prev)['A'] == (ENGAGE, 1)
+    # B is 7 s slower than A on threat 1: worth the turn-around, switch.
+    far = dict(ENGAGE_T)
+    far[('B', 1)] = 9.0
+    out = allocate(['A', 'B', 'C'], [ThreatInfo(1, True, 10.0)], lambda r, t: far[(r, t)], gt,
+                   previous=prev)
+    assert out['A'] == (ENGAGE, 1)
     # Only 0.5 s slower: keep B.
     close = dict(ENGAGE_T)
     close[('B', 1)] = 2.5
     out = allocate(['A', 'B', 'C'], [ThreatInfo(1, True, 10.0)], lambda r, t: close[(r, t)], gt, previous=prev)
     assert out['B'] == (ENGAGE, 1)
+
+
+def test_small_gain_does_not_pay_for_the_turn_around():
+    """B is 3 s slower, but A and B would both have to turn around to trade places."""
+    prev = {'B': (ENGAGE, 1), 'C': (GUARD, 0), 'A': (FLANK, 1)}
+    out = allocate(['A', 'B', 'C'], [ThreatInfo(1, True, 10.0)], et, gt, previous=prev)
+    assert out['B'] == (ENGAGE, 1)
+
+
+def test_two_engaged_robots_do_not_trade_targets_for_a_small_gain():
+    """The failure seen in simulation: 13 s into the approach the two UGVs swapped
+    roles for a gain smaller than the metres each had already driven."""
+    prev = {'A': (ENGAGE, 1), 'B': (ENGAGE, 2), 'C': (GUARD, 0)}
+    # Swapping A and B would save 2 s in total, less than the two turn-arounds.
+    swap = {('A', 1): 6.0, ('B', 1): 5.0, ('C', 1): 9.0,
+            ('A', 2): 7.0, ('B', 2): 6.0, ('C', 2): 6.0}
+    threats = [ThreatInfo(1, True, 10.0), ThreatInfo(2, True, 12.0)]
+    out = allocate(['A', 'B', 'C'], threats, lambda r, t: swap[(r, t)], gt, previous=prev)
+    assert out['A'] == (ENGAGE, 1) and out['B'] == (ENGAGE, 2)
 
 
 def test_point_along():

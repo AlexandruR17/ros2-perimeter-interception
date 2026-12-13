@@ -16,8 +16,10 @@ Predictive mode:
     fleet is small);
   - robots left over FLANK the most urgent tracked threat (or BLOCK for an
     alert).
-  - hysteresis: the previous assignment is kept unless the new one is better
-    by more than max(switch_abs, switch_rel * cost).
+  - hysteresis: every robot a candidate assignment sends somewhere else pays
+    switch_cost (the time it loses braking, turning around and replanning), and
+    the previous assignment is kept unless the new one is still better by more
+    than max(switch_abs, switch_rel * cost).
 Naive mode: every robot ENGAGEs the threat closest to it, nobody guards.
 """
 
@@ -44,6 +46,12 @@ class ThreatInfo:
 class RoleParams:
     switch_abs: float = 1.0     # s, minimum improvement to change the assignment
     switch_rel: float = 0.15
+    switch_cost: float = 2.5    # s a robot loses when it drops its current approach: it
+                                # brakes from top speed, turns around and Nav2 replans. The
+                                # interception time of a candidate assignment is measured from
+                                # the robot's current position and ignores all of that, so
+                                # without this term two robots trade roles mid-approach and
+                                # each throws away the metres it has already driven.
     infeasible_penalty: float = 30.0   # s added when the robot cannot intercept
 
 
@@ -64,7 +72,8 @@ def allocate(robots: Sequence[str], threats: Sequence[ThreatInfo],
     ranked = sorted(threats, key=lambda t: t.time_to_objective)
     n_engage = 1 if len(robots) == 1 else min(len(ranked), len(robots) - 1)
     targets = ranked[:n_engage]
-    best, best_cost = _best_assignment(robots, targets, engage_time, guard_time)
+    best, best_cost = _best_assignment(robots, targets, engage_time, guard_time,
+                                       previous, p.switch_cost)
 
     if previous is not None:
         prev_cost = _cost_of(previous, robots, targets, engage_time, guard_time)
@@ -81,7 +90,16 @@ def allocate(robots: Sequence[str], threats: Sequence[ThreatInfo],
 
 def _best_assignment(robots: Sequence[str], targets: Sequence[ThreatInfo],
                      engage_time: Callable[[str, int], float],
-                     guard_time: Callable[[str], float]) -> Tuple[Assignment, float]:
+                     guard_time: Callable[[str], float],
+                     previous: Optional[Assignment] = None,
+                     switch_cost: float = 0.0) -> Tuple[Assignment, float]:
+    def turn_around(assignment: Assignment) -> float:
+        """Time lost by the robots this assignment sends somewhere else."""
+        if not previous or switch_cost <= 0.0:
+            return 0.0
+        return switch_cost * sum(1 for r, v in assignment.items()
+                                 if r in previous and previous[r] != v)
+
     best: Assignment = {}
     best_cost = math.inf
     for chosen in itertools.permutations(robots, len(targets)):
@@ -93,6 +111,7 @@ def _best_assignment(robots: Sequence[str], targets: Sequence[ThreatInfo],
             assignment[g] = (GUARD, 0)
             # The guard matters less than the interceptions, but a far guard is worse.
             cost += 0.25 * guard_time(g)
+        cost += turn_around(assignment)
         if cost < best_cost:
             best, best_cost = assignment, cost
     return best, best_cost
