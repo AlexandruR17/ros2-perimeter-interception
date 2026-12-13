@@ -87,12 +87,14 @@ class MisiuneFOB3(Misiune):
     def configureaza(self):
         p = self.declare_parameter
         p('robots', ['lup2', 'lup3'])
-        p('viteza_presupusa', 1.3)        # m/s, assumed walking speed when the track is slow
+        p('viteza_presupusa', 0.8)        # m/s, floor of the walking speed the C2 assumes:
+                                          #   above what the intruders walk, so the margin the
+                                          #   decision works with is never optimistic
         p('viteza_planificare', 1.6)      # m/s, assumed UGV speed (the allocator uses the same)
         p('ocol', 1.3)                    # detour factor of the straight line, for the UGV estimate
         p('rotire_s', 2.0)                # s added to the UGV estimate for turning
         p('block_standoff', 2.0)          # m in front of the intruder, as in the allocator
-        p('orizont_s', 25.0)              # s, above this margin nobody is in danger
+        p('orizont_s', 40.0)              # s, above this margin nobody is in danger
         p('penalizare_paza_s', 6.0)       # s added to the UGV that is guarding the objective
         p('vechime_max_s', 1.5)           # s, older data is not the current state
         p('asteptare_alarma_s', 40.0)     # s to wait for the first track of a mission

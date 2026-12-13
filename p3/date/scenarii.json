@@ -1,5 +1,5 @@
 {
-  "descriere": "FOB-3: incidentele unei misiuni de aparare a perimetrului. Fiecare sarcina este un intrus care trece gardul prin bresa lui, la secunda alarma_s de la inceputul misiunii, si merge spre depozitul de munitie. Toti merg in acelasi timp, iar cele doua UGV rezolva incidentele pe rand: unul intercepteaza, celalalt pazeste obiectivul. bresa: north sau west; ruta: west (prin centru, drumul scurt) sau east (pe la est, drumul lung); viteza in m/s. Pozitiile reale si timpii adevarati ii stie doar emulatorul si sunt folositi numai la evaluare; decizia vede estimarile urmaritorului.",
+  "descriere": "FOB-3: incidentele unei misiuni de aparare a perimetrului. Fiecare sarcina este un intrus care trece gardul prin bresa lui, la secunda alarma_s de la inceputul misiunii, si merge spre depozitul de munitie. Toti merg in acelasi timp, iar cele doua UGV rezolva incidentele pe rand: unul intercepteaza si tine contactul pana cand GIR-1 il preia, celalalt pazeste obiectivul. bresa: north sau west; ruta: west (prin centru, 22 m) sau east (pe la est, 31 m); viteza in m/s, pas de om care se strecoara. Marja unei sarcini este timpul care ii mai trebuie intrusului pana la depozit: scenariile sunt facute astfel incat cel mai vechi incident sa nu fie si cel mai urgent, iar un incident durat (oprire plus predare) sa incapa in marja celui lasat la urma. Pozitiile reale si timpii adevarati ii stie doar emulatorul si sunt folositi numai la evaluare; decizia vede estimarile urmaritorului.",
   "brese": {
     "north": [30.5, 27.2],
     "west": [0.8, 9.5]
@@ -7,39 +7,39 @@
   "obiectiv": [20.5, 9.2],
   "misiuni": [
     {
-      "nume": "doi pe acelasi drum",
+      "nume": "al doilea e mai urgent",
       "sarcini": [
-        {"id": "I1", "bresa": "north", "ruta": "west", "alarma_s": 0, "viteza": 0.9},
-        {"id": "I2", "bresa": "north", "ruta": "west", "alarma_s": 6, "viteza": 0.9}
+        {"id": "I1", "bresa": "north", "ruta": "east", "alarma_s": 0, "viteza": 0.45},
+        {"id": "I2", "bresa": "north", "ruta": "west", "alarma_s": 6, "viteza": 0.6}
       ]
     },
     {
-      "nume": "al doilea e mai aproape",
+      "nume": "cel vechi e si cel urgent",
       "sarcini": [
-        {"id": "I1", "bresa": "north", "ruta": "east", "alarma_s": 0, "viteza": 0.9},
-        {"id": "I2", "bresa": "north", "ruta": "west", "alarma_s": 5, "viteza": 1.0}
+        {"id": "I1", "bresa": "north", "ruta": "west", "alarma_s": 0, "viteza": 0.7},
+        {"id": "I2", "bresa": "north", "ruta": "east", "alarma_s": 5, "viteza": 0.45}
       ]
     },
     {
       "nume": "doua brese",
       "sarcini": [
-        {"id": "I1", "bresa": "west", "ruta": "west", "alarma_s": 0, "viteza": 0.9},
-        {"id": "I2", "bresa": "north", "ruta": "west", "alarma_s": 4, "viteza": 0.9}
+        {"id": "I1", "bresa": "west", "ruta": "west", "alarma_s": 0, "viteza": 0.45},
+        {"id": "I2", "bresa": "north", "ruta": "west", "alarma_s": 4, "viteza": 0.7}
       ]
     },
     {
       "nume": "cel urgent e departe",
       "sarcini": [
-        {"id": "I1", "bresa": "north", "ruta": "west", "alarma_s": 0, "viteza": 0.8},
-        {"id": "I2", "bresa": "north", "ruta": "east", "alarma_s": 3, "viteza": 1.2}
+        {"id": "I1", "bresa": "north", "ruta": "east", "alarma_s": 0, "viteza": 0.5},
+        {"id": "I2", "bresa": "west", "ruta": "west", "alarma_s": 8, "viteza": 0.6}
       ]
     },
     {
       "nume": "trei intrusi",
       "sarcini": [
-        {"id": "I1", "bresa": "north", "ruta": "west", "alarma_s": 0, "viteza": 0.9},
-        {"id": "I2", "bresa": "west", "ruta": "west", "alarma_s": 5, "viteza": 0.9},
-        {"id": "I3", "bresa": "north", "ruta": "east", "alarma_s": 10, "viteza": 1.0}
+        {"id": "I1", "bresa": "north", "ruta": "west", "alarma_s": 0, "viteza": 0.5},
+        {"id": "I2", "bresa": "west", "ruta": "west", "alarma_s": 6, "viteza": 0.55},
+        {"id": "I3", "bresa": "north", "ruta": "east", "alarma_s": 12, "viteza": 0.3}
       ]
     }
   ]

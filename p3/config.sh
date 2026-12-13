@@ -48,7 +48,7 @@ headless:=\${HEADLESS:-true} discovery_server:=$SERVER_DESCOPERIRE discovery_por
 # --- nodurile voastre -----------------------------------------------------------
 PAS="noduri/pas.py"                    # pasul 5, interceptarea (contractul din P1), rulat singur de 2_pas.sh
 EMULATOARE="noduri/emulator.py"        # intrușii scriptați și detecția lor (emulată)
-PARAMETRI_PAS="-p viteza_intrus:=0.9"  # viteza de mers folosită la marja din CSV-ul pașilor
+PARAMETRI_PAS="-p viteza_intrus:=0.6"  # viteza de mers folosită la marja din CSV-ul pașilor
 ESEC_DUPA_S=6.5                        # 3_esec.sh: intrusul se ascunde la 6,5 s de la începutul rulării
 
 # --- P3 · misiunea -------------------------------------------------------------
