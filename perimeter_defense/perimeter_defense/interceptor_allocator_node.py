@@ -153,6 +153,8 @@ class RobotState:
     goal: Optional[XY] = None
     goal_time: float = -1e9
     goal_handle: object = None
+    goal_seq: int = 0                # counts the goals sent, to tell a goal we replaced
+                                     # ourselves from one Nav2 really failed on
     pose: Optional[Tuple[float, float, float]] = None
     hold_since: float = 0.0
     escort_phase: str = ''          # lead, handover
@@ -217,6 +219,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('search_lead', 2.0)          # s ahead on the prediction of a LOST track
         self.declare_parameter('role_switch_abs', 1.0)      # s, hysteresis of the role assignment
         self.declare_parameter('role_switch_rel', 0.15)
+        self.declare_parameter('role_switch_cost', 2.5)     # s lost by a robot that turns around
         self.declare_parameter('role_min_hold', 4.0)        # s, an engagement is kept at least this long
         self.declare_parameter('infeasible_penalty', 30.0)  # s added when a robot cannot intercept
         # contain mode (P1 mission)
@@ -279,6 +282,7 @@ class InterceptorAllocatorNode(Node):
         self.role_params = roles.RoleParams(
             switch_abs=float(self.get_parameter('role_switch_abs').value),
             switch_rel=float(self.get_parameter('role_switch_rel').value),
+            switch_cost=float(self.get_parameter('role_switch_cost').value),
             infeasible_penalty=float(self.get_parameter('infeasible_penalty').value))
         self.objective: XY = layout.objective_target
         self.objective_tree = None
@@ -1154,19 +1158,26 @@ class InterceptorAllocatorNode(Node):
         msg.pose.pose.orientation.z = math.sin(yaw / 2.0)
         msg.pose.pose.orientation.w = math.cos(yaw / 2.0)
         r.goal, r.goal_time = goal, now
+        r.goal_seq += 1
         future = r.client.send_goal_async(msg)
-        future.add_done_callback(lambda f, rr=r: self.on_goal_response(rr, f.result()))
+        future.add_done_callback(lambda f, rr=r, s=r.goal_seq: self.on_goal_response(rr, f.result(), s))
 
-    def on_goal_response(self, r: RobotState, handle) -> None:
+    def on_goal_response(self, r: RobotState, handle, seq: int) -> None:
+        if seq != r.goal_seq:
+            return          # a newer goal was sent before this one was accepted
         r.goal_handle = handle
         if handle is not None and handle.accepted:
             handle.get_result_async().add_done_callback(
-                lambda f, rr=r, h=handle: self.on_goal_result(rr, h, f.result()))
+                lambda f, rr=r, h=handle, s=seq: self.on_goal_result(rr, h, f.result(), s))
 
-    def on_goal_result(self, r: RobotState, handle, result) -> None:
-        """Counts aborted goals in a row (a goal replaced by a newer one is canceled,
-        not aborted); after nav_failures_max the engaged robot falls back."""
+    def on_goal_result(self, r: RobotState, handle, result, seq: int) -> None:
+        """Counts aborted goals in a row; after nav_failures_max the engaged robot falls
+        back. A goal we replaced ourselves comes back aborted (Nav2 preempts it) a moment
+        before the new goal is accepted, so the sequence number, not the handle, says
+        whether this result is still the robot's current goal."""
         status = getattr(result, 'status', GoalStatus.STATUS_UNKNOWN)
+        if seq != r.goal_seq:
+            return
         if status == GoalStatus.STATUS_SUCCEEDED:
             r.nav_failures = 0
         elif status == GoalStatus.STATUS_ABORTED and handle is r.goal_handle:
@@ -1253,6 +1264,7 @@ class InterceptorAllocatorNode(Node):
                 GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED):
             r.goal_handle.cancel_goal_async()
         r.goal, r.goal_handle = None, None
+        r.goal_seq += 1         # the result of the cancelled goal is no longer ours
 
     def release(self, r: RobotState) -> None:
         self.cancel_goal(r)
