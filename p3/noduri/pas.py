@@ -89,7 +89,10 @@ class Pas(PasMasurat):
         p('timp_min_s', 15.0)             # lower bound (the ETA of a nearby UGV is a few seconds)
         p('vechime_max_s', 1.0)           # s, older data is not the current state
         p('asteptare_tinta_s', 20.0)      # precondition: wait this long for a hostile target
-        p('asteptare_alocare_s', 5.0)     # request: a UGV must be engaged within this time
+        p('asteptare_alocare_s', 15.0)    # request: a UGV must be engaged within this time. The
+                                          #   UGV of a second incident is often the one that has
+                                          #   just handed the first intruder over, and it answers
+                                          #   only once it is back on patrol.
         p('asteptare_cautare_s', 15.0)    # failure: time allowed for the search role after LOST
         p('pregatire_s', 150.0)           # preparation: time to get both UGVs back on patrol
         p('prag_oprire', 0.05)            # m/s, stopped
@@ -379,7 +382,8 @@ class Pas(PasMasurat):
         want = cerut if cerut is not None else None
         if not self.asteapta_conditie(lambda: self.engaged_robot(want) is not None,
                                       self.g('asteptare_alocare_s')):
-            return Rezultat('RESPINS', f'no UGV engaged within {self.g("asteptare_alocare_s")} s')
+            return Rezultat('RESPINS', f'no UGV engaged within {self.g("asteptare_alocare_s")} s '
+                                       f'(roles: {self.roluri_acum()})')
         r = self.engaged_robot(want)
         if ugv and r != ugv:
             self.get_logger().warn(f'tasking asked for {ugv}, the allocator engaged {r}')
@@ -485,6 +489,10 @@ class Pas(PasMasurat):
             return False, round(d, 2), (f'depot not guarded for {self.guard_missing:.1f} s during the step '
                                         f'(roles: {self.roles_text()})')
         return True, round(d, 2), 'ok'
+
+    def roluri_acum(self):
+        """The role of every UGV right now, for a message that has to say why nobody came."""
+        return ', '.join(f'{o} {ROLE_NAMES.get((self.role(o) or (-1,))[0], "?")}' for o in self.robots)
 
     def roles_text(self):
         return ', '.join(f'{t} s {r} {n}' for t, r, n in self.role_log[:12])
