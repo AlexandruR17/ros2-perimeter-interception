@@ -88,7 +88,10 @@ Engagement (parameter 'engagement'):
            After nav_failures_max aborted Nav2 goals in a row, or when the
            intruder reaches the objective (OBJECTIVE_THREAT alert), the robot
            falls back to the guard point for fallback_time s, and another
-           robot takes the engagement over if it can.
+           robot takes the engagement over if it can. A goal aborted within
+           nav_abort_grace of being sent is not a navigation failure but the
+           navigator letting go of the goal it was still running (the patrol
+           goal of the robot being taken over), and is sent again at once.
 
 Radio link: the robots' transponder fixes (/fleet/transponders) are the link
 monitor (core/contain.LinkMonitor). A robot without fixes for link_lost s is
@@ -156,6 +159,7 @@ class RobotState:
     goal: Optional[XY] = None
     goal_time: float = -1e9
     goal_handle: object = None
+    goal_seq: int = 0                # number of the last goal sent; older answers are ignored
     pose: Optional[Tuple[float, float, float]] = None
     hold_since: float = 0.0
     escort_phase: str = ''          # lead, handover
@@ -242,6 +246,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('reacquire_radius', 3.0)     # m, new track this close is the same intruder
         self.declare_parameter('lost_guard_timeout', 300.0)  # s guarding after TRACK_LOST without CLOSE
         self.declare_parameter('nav_failures_max', 2)       # aborted goals in a row before the fallback
+        self.declare_parameter('nav_abort_grace', 0.5)      # s, an abort this soon is a preemption
         self.declare_parameter('fallback_time', 10.0)       # s guarding after the fallback
         self.declare_parameter('objective_alert_distance', 2.0)  # m, intruder this close: OBJECTIVE_THREAT
         self.declare_parameter('link_lost', 3.0)            # s without fixes: link lost
@@ -307,6 +312,7 @@ class InterceptorAllocatorNode(Node):
         self.auto_handover = str(gp('handover_confirm')).strip().lower() == 'auto'
         self.lost_guard_timeout = float(gp('lost_guard_timeout'))
         self.nav_failures_max = int(gp('nav_failures_max'))
+        self.nav_abort_grace = float(gp('nav_abort_grace'))
         self.fallback_time = float(gp('fallback_time'))
         self.objective_alert_d = float(gp('objective_alert_distance'))
         self.compliance = ComplianceWatch(ComplianceParams(float(gp('stop_speed')), float(gp('away_speed')),
@@ -1159,24 +1165,41 @@ class InterceptorAllocatorNode(Node):
         msg.pose.pose.orientation.z = math.sin(yaw / 2.0)
         msg.pose.pose.orientation.w = math.cos(yaw / 2.0)
         r.goal, r.goal_time = goal, now
+        r.goal_seq += 1
+        seq = r.goal_seq
         future = r.client.send_goal_async(msg)
-        future.add_done_callback(lambda f, rr=r: self.on_goal_response(rr, f.result()))
+        future.add_done_callback(lambda f, rr=r, s=seq: self.on_goal_response(rr, s, f.result()))
 
-    def on_goal_response(self, r: RobotState, handle) -> None:
+    def on_goal_response(self, r: RobotState, seq: int, handle) -> None:
+        if seq != r.goal_seq:
+            return              # answer to a goal already replaced by a newer one
         r.goal_handle = handle
         if handle is not None and handle.accepted:
             handle.get_result_async().add_done_callback(
-                lambda f, rr=r, h=handle: self.on_goal_result(rr, h, f.result()))
+                lambda f, rr=r, s=seq: self.on_goal_result(rr, s, f.result()))
 
-    def on_goal_result(self, r: RobotState, handle, result) -> None:
-        """Counts aborted goals in a row (a goal replaced by a newer one is canceled,
-        not aborted); after nav_failures_max the engaged robot falls back."""
+    def on_goal_result(self, r: RobotState, seq: int, result) -> None:
+        """Counts aborted goals in a row; after nav_failures_max the engaged robot
+        falls back. Two kinds of abort do not count: the answer to a goal this node
+        has already replaced (compared by sequence number, not by handle: the handle
+        of the newer goal arrives later than the result of the older one), and an
+        abort within nav_abort_grace of sending, which is the navigator dropping the
+        goal it was still running (the patrol goal of the robot being taken over)
+        rather than a navigation failure. Such a goal is simply sent again."""
+        if seq != r.goal_seq:
+            return
         status = getattr(result, 'status', GoalStatus.STATUS_UNKNOWN)
         if status == GoalStatus.STATUS_SUCCEEDED:
             r.nav_failures = 0
-        elif status == GoalStatus.STATUS_ABORTED and handle is r.goal_handle:
-            r.nav_failures += 1
+        elif status == GoalStatus.STATUS_ABORTED:
+            waited = self.now_s() - r.goal_time
             r.goal = None           # send it again (or the fallback goal)
+            if waited < self.nav_abort_grace:
+                self.get_logger().warn(
+                    f'{r.name}: Nav2 goal dropped {waited * 1e3:.0f} ms after it was sent '
+                    f'(handover of the navigator), sending it again')
+                return
+            r.nav_failures += 1
             self.get_logger().warn(f'{r.name}: Nav2 goal aborted ({r.nav_failures} in a row)')
             if self.engagement == 'contain' and r.task == roles.ENGAGE and \
                     r.nav_failures >= self.nav_failures_max:
@@ -1257,6 +1280,8 @@ class InterceptorAllocatorNode(Node):
         if r.goal_handle is not None and getattr(r.goal_handle, 'status', 0) not in (
                 GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED):
             r.goal_handle.cancel_goal_async()
+        # Newer number: the answer to the canceled goal is no longer this robot's.
+        r.goal_seq += 1
         r.goal, r.goal_handle = None, None
 
     def release(self, r: RobotState) -> None:
