@@ -834,7 +834,12 @@ class InterceptorAllocatorNode(Node):
         def guard_time(name: str) -> float:
             return self.driving_distance(self.robots[name], guard_goal) / self.planning_speed
 
-        previous = {r.name: (r.task, r.track_id if r.task == roles.ENGAGE else 0) for r in free if r.task}
+        # An alert taken over by a lidar track keeps its person but changes its id, so the
+        # id is resolved before the comparison: a robot still chasing the same man has not
+        # changed job and must not pay the turn-around cost of role_switch_cost.
+        previous = {r.name: (r.task, self.aliases.get(r.track_id, r.track_id)
+                             if r.task == roles.ENGAGE else 0)
+                    for r in free if r.task}
         params = self.role_params
         now = self.now_s()
         contact = any(r.task == roles.ENGAGE and r.role in (RoleAssignment.WARN, RoleAssignment.CONTACT)

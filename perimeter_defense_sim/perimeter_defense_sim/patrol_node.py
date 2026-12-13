@@ -60,6 +60,8 @@ class PatrolNode(Node):
         self.goal_handle = None
         self.busy = False
         self.retry_at: Optional[float] = None
+        self.drop_at: Optional[float] = None      # when to let the paused patrol goal go
+        self.handover_grace = 0.5                 # s given to whoever paused us to send its goal
         self.create_timer(0.5, self.tick)
         self.get_logger().info(f'patrol route "{route_name}" with {len(self.route)} waypoints')
 
@@ -71,10 +73,16 @@ class PatrolNode(Node):
             return
         self.enabled = msg.data
         self.get_logger().info('patrol resumed' if msg.data else 'patrol paused')
-        if not msg.data and self.goal_handle is not None:
-            self.goal_handle.cancel_goal_async()
-            self.goal_handle = None
-            self.busy = False
+        if msg.data:
+            self.drop_at = None
+        elif self.goal_handle is not None:
+            # Do not cancel the patrol goal here. Whoever pauses the patrol (the
+            # allocator taking the robot over, the link monitor entering the safe
+            # state) sends its own goal in the same breath, which preempts ours;
+            # a cancel arriving just after that makes Nav2 abort the goal that is
+            # active by then, which is theirs, not ours. Give them a moment and
+            # cancel in tick() only if nobody took the robot over.
+            self.drop_at = self.now_s() + self.handover_grace
 
     def publish_speed_limit(self) -> None:
         msg = SpeedLimit()
@@ -85,6 +93,7 @@ class PatrolNode(Node):
 
     def tick(self) -> None:
         if not self.enabled:
+            self.drop_paused_goal()
             return
         self.publish_speed_limit()
         if self.busy and self.goal_handle is None and self.now_s() - self.sent_at > self.response_timeout:
@@ -100,6 +109,23 @@ class PatrolNode(Node):
             self.client.wait_for_server(timeout_sec=0.0)
             return
         self.send_goal()
+
+    def drop_paused_goal(self) -> None:
+        """Let go of the goal we were driving when the patrol was paused.
+
+        If somebody took the robot over, their goal has preempted ours by now and
+        ours is in a terminal state: we only forget it. If nobody did, the robot
+        would keep driving to the patrol waypoint, so the goal is cancelled.
+        """
+        if self.drop_at is None or self.now_s() < self.drop_at:
+            return
+        self.drop_at = None
+        handle, self.goal_handle, self.busy = self.goal_handle, None, False
+        if handle is None:
+            return
+        if getattr(handle, 'status', GoalStatus.STATUS_UNKNOWN) in (
+                GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING):
+            handle.cancel_goal_async()
 
     def make_pose(self, i: int) -> PoseStamped:
         x, y = self.route[i]
