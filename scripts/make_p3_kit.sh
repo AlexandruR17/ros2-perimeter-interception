@@ -54,6 +54,8 @@ cp "$REPO/README.md" "$SRC/"
 find "$SRC" \( -name __pycache__ -o -name .pytest_cache \) -type d -prune -exec rm -rf {} +
 find "$DEST" \( -name '*.sh' -o -name '*.py' -o -name '*.md' \) -print0 | xargs -0 sed -i 's/\r$//'
 chmod +x "$DEST"/*.sh "$DEST"/dovezi/*.sh "$DEST"/noduri/*.py
-rm -rf "$DEST/ws/build" "$DEST/ws/install" "$DEST/ws/log"     # rebuilt by 1_mediu.sh
+# Only when the kit is unpacked: on --update the workspace is kept, so colcon rebuilds what
+# changed instead of everything, and a simulation already running from ws/install survives.
+[ "${1:-}" = "--update" ] || rm -rf "$DEST/ws/build" "$DEST/ws/install" "$DEST/ws/log"
 echo "kit ready: $DEST ($(du -sh "$DEST" | cut -f1))"
 echo "next: cd $DEST && ./0_verifica.sh && ./1_mediu.sh"
