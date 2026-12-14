@@ -5,8 +5,9 @@ class, status (ALERT / TRACKED / LOST / CAPTURED / ESCORTED / DETAINED /
 NO CONTACT), how it was first reported (breach sensor, soldier spot report
 or lidar), time since registration, speed, distance to the objective, the
 robot working on it and the escort who has it in custody.
-Bottom: own forces, the robots' roles (and the soldiers' status in the
-scenario with soldiers).
+Bottom: own forces, the robots' roles and the soldiers' status (a quick
+reaction soldier reads AT POST while he waits at his, the ones on patrol
+read PATROL).
 
 Defense information only: tracks, alerts, robot roles, custody reports and
 transponders; no simulator ground truth.
@@ -58,6 +59,8 @@ class StatusBoardNode(Node):
         self.register = ContactRegister(layout.is_inside_fence, layout.objective_target)
         self.callsign = dict(zip(g('robots'), g('callsigns')))
         self.soldiers = [s for s in str(g('soldiers')).split(',') if s]
+        # The quick reaction soldiers hold a post: idle, they stand there, they do not patrol.
+        self.posts = {sp.callsign for n, sp in layout.soldiers.items() if n.startswith('qrf')}
         self.x0, self.y0 = (float(v) for v in g('origin'))
         self.w = float(g('width'))
         self.th = float(g('text_height'))
@@ -149,8 +152,9 @@ class StatusBoardNode(Node):
         for callsign in self.soldiers:
             y -= self.dy
             status, detail = self.soldier_status(callsign, now)
-            self.row(out, cols, y, [(callsign, WHITE), (status, DIM if status == 'PATROL' else
-                                                        STATUS_COLORS['ESCORTED']), (detail, DIM)])
+            self.row(out, cols, y, [(callsign, WHITE),
+                                    (status, DIM if status in ('PATROL', 'AT POST')
+                                     else STATUS_COLORS['ESCORTED']), (detail, DIM)])
         y -= self.dy * 0.8
 
         bg = base_marker('board_bg', 0, Marker.CUBE)
@@ -194,7 +198,7 @@ class StatusBoardNode(Node):
             return name, f'T{track}'
         if now - self.last_spot.get(callsign, -1e9) < 5.0:
             return 'REPORTING', 'SPOT'
-        return 'PATROL', 'TX OK'
+        return ('AT POST' if callsign in self.posts else 'PATROL'), 'TX OK'
 
     @staticmethod
     def role_color(role: int) -> List[float]:
