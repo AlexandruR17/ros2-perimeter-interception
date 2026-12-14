@@ -1,5 +1,7 @@
 """Multi-target tracker life cycle."""
 
+import math
+
 import pytest
 
 from perimeter_defense.core.prediction import predict_path
@@ -224,3 +226,24 @@ def test_somebody_walking_past_a_captured_person_keeps_his_own_track():
     live = [x for x in tr.published() if x.state == TRACKED]
     assert len(live) == 1 and live[0].id != tid
     assert abs(tr.tracks[tid].kf.position[0] - x) < 0.3
+
+
+def test_a_captured_track_does_not_take_over_somebody_walking_through_the_escort():
+    """The place of a hand-over is on the way of the next intruder. The captured track
+    must not merge him in and follow him: he would lose his own track."""
+    tr = MultiTargetTracker(TrackerParams())
+    # One person captured at (20, 10), escorted a step at a time.
+    for k in range(5):
+        tr.update_detections([(20.0, 10.0)], 0.2 * k)
+    captured = next(iter(tr.tracks.values()))
+    tr.neutralize(captured.id, 1.0)
+    # Another person walks in from 6 m away and passes right next to him.
+    t = 1.0
+    for k in range(1, 25):
+        t += 0.2
+        tr.update_detections([(20.0, 10.0), (20.0 + 0.2 * k, 16.0 - 0.25 * k)], t)
+    walker = [x for x in tr.tracks.values() if x.id != captured.id]
+    assert len(walker) == 1, 'the man walking past keeps his own track'
+    assert walker[0].state == TRACKED and walker[0].classification != FRIEND
+    assert tr.tracks[captured.id].state == NEUTRALIZED
+    assert math.dist(tr.tracks[captured.id].kf.position, (20.0, 10.0)) < 1.0

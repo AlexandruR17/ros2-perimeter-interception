@@ -76,6 +76,7 @@ class Track:
     classification: int = UNKNOWN
     transponder_id: str = ''
     state_since: float = 0.0
+    start: XY = (0.0, 0.0)            # where the track was created
     meta: Dict[str, float] = field(default_factory=dict)
 
     @property
@@ -181,6 +182,14 @@ class MultiTargetTracker:
                     continue
                 if captured:
                     keep, drop = (a, b) if a.state == NEUTRALIZED else (b, a)
+                    # Only the captured person himself: his second track appears where he
+                    # is, next to the one that follows him. Somebody who walks through the
+                    # escort, one of ours or another intruder, started his track elsewhere
+                    # and keeps it: otherwise the captured track takes his filter over and
+                    # follows him instead, and the fleet loses the man it was sent to.
+                    if drop.classification == FRIEND or \
+                            math.dist(drop.start, keep.kf.position) > limit:
+                        continue
                     if drop.last_update > keep.last_update:
                         keep.kf, keep.last_update = drop.kf, drop.last_update
                 else:
@@ -255,7 +264,7 @@ class MultiTargetTracker:
     def _new_track(self, z: XY, pos_std: float, state: int, t: float) -> Track:
         kf = ConstantVelocityKF(z[0], z[1], pos_std, self.p.init_vel_std, self.p.accel_std)
         tr = Track(id=next(self._ids), kf=kf, state=state, first_seen=t, last_update=t,
-                   state_since=t)
+                   state_since=t, start=(z[0], z[1]))
         self.tracks[tr.id] = tr
         return tr
 
