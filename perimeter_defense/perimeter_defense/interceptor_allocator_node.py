@@ -879,7 +879,14 @@ class InterceptorAllocatorNode(Node):
             want = self.tasking.get(tid)
             if want:
                 # The C2 named the UGV for this track: every other pairing is expensive.
-                return 0.0 if name == want else 10.0 * self.role_params.infeasible_penalty
+                # Unless the intruder has walked into another UGV of the fleet -- the one
+                # guarding the objective waits guard_distance before it, on the way he
+                # walks, so a man who gets that far meets it. The place in front of him is
+                # then taken, by a person and a robot, and the UGV the C2 named cannot hold
+                # him any more: whoever holds him keeps him, and the named one takes the
+                # objective.
+                holder = self.holding(tid) or want
+                return 0.0 if name == holder else 10.0 * self.role_params.infeasible_penalty
             if (name, tid) not in table:
                 table[(name, tid)] = self.engage_time(self.robots[name], by_id[tid])
             return table[(name, tid)]
@@ -993,6 +1000,23 @@ class InterceptorAllocatorNode(Node):
             return self.clamp_inside(*self.objective)
         length = sum(math.dist(a, b) for a, b in zip(path, path[1:]))
         return self.clamp_inside(*roles.point_along(path, max(0.0, length - self.guard_d)))
+
+    def holding(self, tid: int) -> str:
+        """The UGV that already stands in the intruder's way, if there is one."""
+        for name in self.robots:
+            if self.already_blocking(name, tid):
+                return name
+        return ''
+
+    def already_blocking(self, name: str, tid: int) -> bool:
+        """True when this robot already stands in the intruder's way: close enough, in
+        the block cone in front of him, on the way he walks to the objective."""
+        r, t = self.robots.get(name), self.tracks.get(tid)
+        if r is None or t is None or not r.pose or t.state != Track.STATE_TRACKED:
+            return False
+        him = (t.position.x, t.position.y)
+        ahead = heading_point(self.contain_path(t), self.contact_d)
+        return in_block_position(r.pose[:2], him, ahead, self.contact_d, self.cone)
 
     def engage(self, r: RobotState, busy: set) -> None:
         t = self.tracks.get(r.track_id)
