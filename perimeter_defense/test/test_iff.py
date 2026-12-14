@@ -122,3 +122,27 @@ def test_robot_fix_never_matches_a_hostile_track():
     assert iff.tracks[1].classification == HOSTILE
     res = iff.update([view(1, (0.0, 0.0))], [Fix('LUP-3', (0.2, 0.0), 0.1, robot=True)], 0.1)
     assert res[1].classification == HOSTILE
+
+
+def test_a_soldier_taking_over_does_not_turn_the_intruder_friendly():
+    """The handover of P1: GIR-1 stands next to the intruder his UGV holds."""
+    iff = IffClassifier(IffParams(hostile_after=2.0, friend_hold=3.0, min_matches=1))
+    track = TrackView(1, TRACKED, (10.0, 10.0), (0.0, 0.0))
+    for t in (0.0, 1.0, 2.0, 3.0):
+        res = iff.update([track], [], t)
+    assert res[1].classification == HOSTILE
+    # The soldier arrives and stays: ten seconds of fixes on top of him.
+    for t in range(4, 14):
+        res = iff.update([track], [Fix('GIR-1', (10.1, 10.0), float(t))], float(t))
+        assert res[1].classification == HOSTILE, f'turned friendly at {t} s'
+
+
+def test_without_the_sticky_rule_the_old_behaviour_is_kept():
+    iff = IffClassifier(IffParams(hostile_after=2.0, friend_hold=3.0, min_matches=1,
+                                  hostile_sticky=False))
+    track = TrackView(1, TRACKED, (10.0, 10.0), (0.0, 0.0))
+    for t in (0.0, 1.0, 2.0, 3.0):
+        res = iff.update([track], [], t)
+    assert res[1].classification == HOSTILE
+    res = iff.update([track], [Fix('GIR-1', (10.1, 10.0), 4.0)], 4.0)
+    assert res[1].classification == FRIEND

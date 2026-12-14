@@ -22,7 +22,10 @@ Own robots broadcast their localization like a transponder. Their body is
 already removed by the person detector, so the track closest to a robot fix
 is often the intruder the robot is about to capture: robot fixes therefore
 use a much smaller gate (robot_gate, robots are well localized) and never
-match a track that is already HOSTILE.
+match a track that is already HOSTILE. With hostile_sticky (the default) no
+fix at all claims a track that is already HOSTILE: a soldier taking an
+intruder over stands next to him for the whole handover, which is many
+matches, and the intruder would otherwise be read as one of ours.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ class IffParams:
     friend_hold: float = 3.0     # s a track stays FRIEND after its last match
     hostile_after: float = 2.0   # s of lidar tracking without transponder -> HOSTILE
     robot_gate: float = 0.6      # m, max distance between a robot fix and a track
+    hostile_sticky: bool = True  # a fix never claims a track that is already HOSTILE
 
 
 @dataclass
@@ -144,7 +148,17 @@ class IffClassifier:
 
     def _cost(self, t: TrackView, f: Fix, now: float) -> float:
         d = _fix_distance(t, f, now)
-        if f.robot and (d > self.params.robot_gate or self.tracks[t.id].classification == HOSTILE):
+        hostile = self.tracks[t.id].classification == HOSTILE
+        if f.robot and (d > self.params.robot_gate or hostile):
+            return math.inf
+        if hostile and self.params.hostile_sticky:
+            # A soldier sent to take a hostile person over stands at his position for as
+            # long as the handover lasts, and that is many fixes, not the one fix of
+            # somebody walking past. Without this his transponder claims the track, the
+            # intruder reads as one of ours, every robot is released and the objective is
+            # left unguarded in the middle of an interception. One of our own matches the
+            # track long before it is confirmed hostile, so the only way here is from a
+            # transponder that was silent; the operator resolves that case.
             return math.inf
         return d
 

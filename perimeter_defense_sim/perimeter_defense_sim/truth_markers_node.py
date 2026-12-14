@@ -58,7 +58,10 @@ class TruthMarkersNode(Node):
         self.friend_rgba = list(self.get_parameter('friendly_color').value)
         self.labels: Dict[str, str] = {a: (labels[i] if i < len(labels) and labels[i] else a.upper())
                                        for i, a in enumerate(friends)}
-        self.actors: List[str] = list(self.get_parameter('actors').value) + friends
+        # Empty names are filtered: the launch passes [''] when there is no Gazebo actor
+        # (perception:=emulated), and '/sim/actors//pose' is not a valid topic name --
+        # the node died at startup and nothing was drawn, the soldier included.
+        self.actors: List[str] = [a for a in self.get_parameter('actors').value if a] + friends
         self.trail_len = int(float(self.get_parameter('trail_seconds').value)
                              * float(self.get_parameter('rate').value))
         self.rgba = list(self.get_parameter('color').value)
