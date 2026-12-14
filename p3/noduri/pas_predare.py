@@ -12,8 +12,10 @@ The contract of the step, as code:
   preconditie()  the UGV of the task is in WARN or CONTACT on the track of the
                  task, the track is still a threat, and the objective is guarded
   executa()      the request: the allocator asks for personnel
-                 (PERSONNEL_REQUEST on /fleet/alerts, every personnel_period s).
-                 On the way: GIR-1 arrives and reports custody ON_SCENE
+                 (PERSONNEL_REQUEST on /fleet/alerts, every personnel_period s;
+                 the first one usually comes while the interception step is still
+                 running, as soon as the UGV blocks the intruder).
+                 On the way: a soldier arrives and reports custody ON_SCENE
                  (/perimeter/custody), the allocator raises HANDOVER_READY, and
                  the operator confirms with "HANDOVER <track>" on /c2/ack.
                  With confirmare:=auto this step publishes the confirmation, as
@@ -43,6 +45,8 @@ from saii4 import PasMasurat, Rezultat, ruleaza
 R = RoleAssignment
 IN_CONTACT = (R.WARN, R.CONTACT)
 THREAT = (Track.STATE_ALERT, Track.STATE_TRACKED, Track.STATE_LOST)
+# The soldier is on his way or already there: the fleet has asked for personnel.
+PE_DRUM = (Custody.DISPATCHED, Custody.ON_SCENE, Custody.ESCORTING, Custody.DETAINED)
 
 
 def callsign(robot):
@@ -62,6 +66,10 @@ class PasPredare(PasMasurat):
         p('confirmare', 'auto')           # auto: this step confirms, as the C2; manual: a person does
         p('timp_max_s', 120.0)            # s, the soldier walks from his post
         p('asteptare_cerere_s', 15.0)     # s for the first PERSONNEL_REQUEST
+        p('pierdere_s', 4.0)              # s of LOST track, or of no UGV in contact, after which
+                                          #   the hand-over is given up: waiting the whole
+                                          #   timp_max_s for a soldier to reach somebody who is
+                                          #   not there any more wastes the whole mission
         p('vechime_max_s', 1.0)
         p('min_m', 1.5)                   # m, never closer to a person
         self.robots = list(self.g('robots'))
@@ -79,6 +87,9 @@ class PasPredare(PasMasurat):
         self.neutralizat = set()
         self.guard_missing = 0.0      # s without any UGV guarding the objective
         self.guard_seen = None
+        self.t_lipsa = None           # when the track went LOST (or vanished)
+        self.t_fara_contact = None    # when the last UGV left WARN/CONTACT on it
+        self.pierdut = ''             # why the hand-over was given up, if it was
         self.t_paza = None            # when the guard was last checked
         self.t0 = None
 
@@ -150,7 +161,30 @@ class PasPredare(PasMasurat):
     def pregateste(self):
         self.guard_missing, self.guard_seen = 0.0, None
         self.t_paza, self.t0 = None, None
+        self.t_lipsa, self.t_fara_contact, self.pierdut = None, None, ''
         return True
+
+    def incident_pierdut(self, track, robot):
+        """Why there is nobody left to hand over, or '' while the hand-over can go on.
+
+        The P1 contract ends the step when the track is lost or the UGV lets go. A
+        track that blinks LOST for a scan is not a loss: only pierdere_s seconds of it
+        are, and the same for a UGV that is no longer in WARN or CONTACT."""
+        now, rabdare = self.secunde(), self.g('pierdere_s')
+        t = self.tracks.get(track)
+        if t is None or t.state == Track.STATE_LOST:
+            self.t_lipsa = self.t_lipsa or now
+            if now - self.t_lipsa > rabdare:
+                return f'T{track} lost for {now - self.t_lipsa:.1f} s while the personnel was coming'
+        else:
+            self.t_lipsa = None
+        if self.in_contact(track, robot) is None:
+            self.t_fara_contact = self.t_fara_contact or now
+            if now - self.t_fara_contact > rabdare:
+                return f'no UGV kept contact with T{track} for {now - self.t_fara_contact:.1f} s'
+        else:
+            self.t_fara_contact = None
+        return ''
 
     def preconditie(self):
         track, ugv = self.ceruta()
@@ -177,25 +211,35 @@ class PasPredare(PasMasurat):
         track = self.proprii['track']
         r = self.proprii['robot']
         self.t0 = self.t_paza = self.secunde()
-        self.cerere.pop(track, None)
-        self.gata.pop(track, None)
         self.neutralizat.discard(track)
         t_max = self.g('timp_max_s')
 
-        # The request: the allocator asks for personnel while it keeps contact.
-        if not self.asteapta_conditie(lambda: track in self.cerere, self.g('asteptare_cerere_s')):
+        # The request: the allocator asks for personnel while it keeps contact. It starts
+        # asking the moment the UGV blocks the intruder, which is still inside the
+        # interception step, and it stops asking as soon as a soldier reports himself on
+        # scene -- so the request of this task is not waited for afresh (that waits for a
+        # repeat that never comes), and a soldier already dispatched counts as proof that
+        # the fleet asked for him.
+        def cerut():
+            return track in self.cerere or self.custody.get(track, (None,))[0] in PE_DRUM
+        if not self.asteapta_conditie(cerut, self.g('asteptare_cerere_s')):
             return Rezultat('RESPINS', f'no PERSONNEL_REQUEST for T{track} in '
                                        f'{self.g("asteptare_cerere_s")} s')
-        self.proprii['cerere_s'] = round(self.cerere[track] - self.t0, 1)
+        self.proprii['cerere_s'] = round(max(0.0, self.cerere.get(track, self.t0) - self.t0), 1)
         self.get_logger().info(f'personnel asked for T{track} after {self.proprii["cerere_s"]} s')
 
         def soldat_pe_loc():
             self.urmareste_paza(r)
-            return self.custody.get(track, (None,))[0] in (Custody.ON_SCENE, Custody.ESCORTING,
-                                                           Custody.DETAINED)
+            if self.custody.get(track, (None,))[0] in (Custody.ON_SCENE, Custody.ESCORTING,
+                                                       Custody.DETAINED):
+                return True
+            self.pierdut = self.incident_pierdut(track, r)
+            return bool(self.pierdut)
         if not self.asteapta_conditie(soldat_pe_loc, t_max):
             return Rezultat('TIMP_DEPASIT', f'no soldier on scene for T{track} in {t_max:.0f} s')
-        self.proprii.update(sosire_s=round(self.custody[track][2] - self.t0, 1),
+        if self.pierdut:
+            return Rezultat('PIERDUT', self.pierdut)
+        self.proprii.update(sosire_s=round(max(0.0, self.custody[track][2] - self.t0), 1),
                             soldat=self.custody[track][1])
         self.get_logger().info(f'{self.proprii["soldat"]} on scene after {self.proprii["sosire_s"]} s')
 
