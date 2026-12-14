@@ -139,8 +139,9 @@ from visualization_msgs.msg import Marker, MarkerArray
 from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense.core import roles
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor, SearchMemory,
-                                            block_point, heading_point, in_block_position, keep_distance,
-                                            path_length, should_warn)
+                                            back_off_first, block_point, heading_point,
+                                            in_block_position, keep_distance, path_length,
+                                            should_warn)
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec
@@ -673,8 +674,9 @@ class InterceptorAllocatorNode(Node):
             r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=self.contact_speed if slow else 0.0))
         cap = self.contact_speed if slow else 0.0
         self.set_role(r, RoleAssignment.CONTACT if complied else RoleAssignment.WARN, t.id)
-        if d < self.min_d:
-            # Too close: back off on the same bearing.
+        if back_off_first(d, self.min_d, positioned, complied):
+            # Too close, and either in front of him already or with him still walking:
+            # back off on the same bearing, never across his way.
             back = self.clamp_inside(*keep_distance(me, him, self.min_d + 0.3))
             self.send_goal(r, back, math.atan2(him[1] - back[1], him[0] - back[0]), speed=cap)
         elif not positioned:

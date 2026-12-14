@@ -5,7 +5,7 @@ import math
 import pytest
 
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor,
-                                            SearchMemory, block_point, in_block_position,
+                                            SearchMemory, back_off_first, block_point, in_block_position,
                                             keep_distance, moving_away_speed, path_length,
                                             point_on_path, should_warn)
 
@@ -121,3 +121,15 @@ def test_the_warning_waits_until_the_ugv_is_in_his_way():
     assert not should_warn(False, 4.4, 3.0, 6.0, 3.0, 2.0)
     # Stopped (no speed): his time to the objective is infinite, nothing is lost by waiting.
     assert not should_warn(False, 4.4, 3.0, math.inf, 3.0, 2.0)
+
+
+def test_too_close_beside_a_man_who_stands_still_the_ugv_walks_round_him():
+    # He hid and reappeared next to the UGV: 1.43 m away, not in its way, standing
+    # still. Backing off on that bearing leaves it beside him for good.
+    assert not back_off_first(1.43, 1.5, positioned=False, complied=True)
+    # In front of him already, only too close: back straight off.
+    assert back_off_first(1.43, 1.5, positioned=True, complied=True)
+    # He is still walking: do not cross his way, back off and reposition from farther.
+    assert back_off_first(1.43, 1.5, positioned=False, complied=False)
+    # Far enough: the question does not arise.
+    assert not back_off_first(2.0, 1.5, positioned=False, complied=True)

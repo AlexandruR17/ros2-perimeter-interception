@@ -11,6 +11,8 @@ that they can be tested with pytest:
   objective;
 - should_warn: whether the loudspeaker may start now, or the UGV has to
   drive into his way first;
+- back_off_first: too close to him, whether to back straight off or to walk
+  round to the block point;
 - in_block_position: the UGV is in front of the intruder (within
   contact_distance and inside the cone around the intruder's way);
 - keep_distance: pushes a goal back so that it is never closer than
@@ -85,6 +87,23 @@ def should_warn(in_front: bool, distance: float, contact_distance: float,
     if in_front or distance <= contact_distance:
         return True
     return intruder_eta_s <= block_eta_s + lead_s
+
+
+def back_off_first(distance: float, min_distance: float, positioned: bool,
+                   complied: bool) -> bool:
+    """Whether a UGV closer than min_distance has to back straight off, instead
+    of driving round to the block point.
+
+    Backing off on the bearing it came from keeps the UGV where it already is,
+    only farther: right for a person still walking, whose way it must not cross,
+    and right when it is already in front of him. But a man who hid and
+    reappeared beside the UGV leaves it inside min_distance and out of his way,
+    and backing off there never takes the block position. While he stands still
+    there is nobody to cross, so the UGV walks round him instead.
+    """
+    if distance >= min_distance:
+        return False
+    return positioned or not complied
 
 
 def heading_point(path: Sequence[XY], look_ahead: float) -> XY:
