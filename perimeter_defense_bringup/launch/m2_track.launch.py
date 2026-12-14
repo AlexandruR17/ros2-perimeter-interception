@@ -67,8 +67,11 @@ def _launch(context, *args, **kwargs):
     radio = g('radio').lower() == 'true'
     if g('soldiers').lower() == 'true':
         soldiers = list(load_layout().soldiers)
-    elif g('qrf').lower() == 'true' and 'qrf1' in load_layout().soldiers:
-        soldiers = ['qrf1']           # only the quick reaction soldier
+    elif g('qrf').lower() == 'true':
+        # Only the quick reaction soldiers, at their posts. The ones on patrol walk past
+        # intruders, and with perception:=emulated they have no track of their own for
+        # their transponder fix to claim, so it can claim the intruder's.
+        soldiers = [s for s in load_layout().soldiers if s.startswith('qrf')]
     else:
         soldiers = []
     callsigns = [load_layout().soldiers[s].callsign for s in soldiers]

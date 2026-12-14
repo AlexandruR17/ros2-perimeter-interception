@@ -37,7 +37,8 @@ def _launch(context, *args, **kwargs):
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='soldiers_bridge',
              parameters=[{'config_file': bridge_file, 'use_sim_time': True}], output='screen'),
         Node(package='perimeter_defense_sim', executable='soldier_controller', name='soldier_controller',
-             parameters=[{'use_sim_time': True, 'soldiers': soldiers, 'intruders': intruders}],
+             parameters=[{'use_sim_time': True, 'soldiers': soldiers, 'intruders': intruders,
+                          'qrf': [s for s in soldiers if s.startswith('qrf')] or ['']}],
              output='screen'),
     ]
 
