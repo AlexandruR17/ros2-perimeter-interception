@@ -34,17 +34,19 @@ export GZ_IP=127.0.0.1                # transportul Gazebo pe loopback (ca în l
 
 # --- MOD=gazebo -----------------------------------------------------------------
 # Doi UGV (LUP-2 pe ruta de est, LUP-3 în centru, lângă depozit), Nav2 + AMCL pentru fiecare,
-# urmărirea, IFF și alocarea (modul contain), canalul radio simulat, plus soldatul GIR-1
-# (qrf:=true) care preia intrusul. Militarii în patrulare (soldiers:=true) NU se pornesc aici:
-# fiecare poartă un transponder cu eroare de ~1 m, iar cu perception:=emulated ei nu sunt văzuți
-# de urmăritor, deci reperul lor nu are track propriu și poate revendica track-ul unui intrus pe
-# lângă care trec - intrusul devine „propriu" (IFF) și misiunea rămâne fără țintă. GIR-1 stă la
-# postul lui, lângă detenție, și pleacă doar când este chemat. perception:=emulated: fără
-# actorii intrușilor și fără
+# urmărirea, IFF și alocarea (modul contain), plus militarii din grupa de intervenție rapidă
+# (qrf:=true): GIR-1 ... GIR-5 stau ficși la posturile lor din zones.yaml și pleacă doar când
+# un UGV în contact cere personal. Militarii în patrulare (soldiers:=true) NU se pornesc aici:
+# cu perception:=emulated militarii nu sunt văzuți de urmăritor, deci reperul lor (transponder,
+# eroare ~1 m) nu are track propriu și stă lângă track-urile altora; cei din patrulare umblă prin
+# toată baza, iar un reper care însoțește un track destul timp îl face „propriu" (IFF), adică
+# misiunea rămâne fără țintă. Militarii GIR stau pe loc și pleacă doar când sunt chemați, iar
+# IFF cere acum 4 potriviri consecutive (iff.min_matches), cât să nu ajungă o trecere pe lângă
+# intrus să îl identifice drept propriu. perception:=emulated: fără actorii intrușilor și fără
 # senzorul de gard / detectorul lidar; detecțiile vin de la noduri/emulator.py.
 # handover_confirm:=operator: predarea se face numai după confirmare pe /c2/ack; în misiune,
 # confirmarea o dă pasul de predare, în numele operatorului (vezi CITESTE.md, secțiunea 5).
-# emulated_intruders: numele intrușilor emulați, ca GIR-1 să îi poată vedea.
+# emulated_intruders: numele intrușilor emulați, ca militarii GIR să îi poată vedea.
 # Fereastra Gazebo: HEADLESS=false ./1_mediu.sh   (implicit fără; totul se vede în RViz)
 LANSARE="ros2 launch perimeter_defense_bringup m2_track.launch.py robots:=lup2,lup3 perception:=emulated \
 qrf:=true handover_confirm:=operator emulated_intruders:=I1,I2,I3 dashboard:=false quality:=low \

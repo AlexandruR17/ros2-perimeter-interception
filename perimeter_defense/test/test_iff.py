@@ -146,3 +146,19 @@ def test_without_the_sticky_rule_the_old_behaviour_is_kept():
     assert res[1].classification == HOSTILE
     res = iff.update([track], [Fix('GIR-1', (10.1, 10.0), 4.0)], 4.0)
     assert res[1].classification == FRIEND
+
+
+def test_a_soldier_crossing_an_intruder_does_not_make_him_one_of_ours():
+    """The place of a hand-over and the way to detention lie across the route of the next
+    intruder, so a soldier is within the gate of a fresh hostile track for a few seconds.
+    With the default min_matches those few fixes are not an identification."""
+    iff = IffClassifier(IffParams())
+    intruder = TrackView(1, TRACKED, (20.0, 10.0), (0.0, -1.0))
+    for k in range(3):                       # three seconds abreast, then he is past
+        t = float(k)
+        iff.update([intruder], [Fix('GIR-1', (20.0 + 0.3 * k, 10.5), t)], t)
+        assert iff.tracks[1].classification != FRIEND
+    for k in range(3, 8):
+        t = float(k)
+        iff.update([intruder], [Fix('GIR-1', (26.0 + k, 16.0), t)], t)
+    assert iff.tracks[1].classification == HOSTILE

@@ -6,8 +6,9 @@ with the lidar tracks (Hungarian algorithm on the distance, with a gate);
 the fix age is compensated with the track velocity.
 
 Classification of a track:
-  FRIEND   a transponder matched it min_matches times in a row (one fix of a
-           soldier standing next to an intruder running past is not enough)
+  FRIEND   a transponder matched it min_matches times in a row (the fixes of a
+           soldier who walks past an intruder, or who leads a detainee across
+           his way, are not enough: that lasts two or three seconds)
            and within the last friend_hold seconds, or
            it was FRIEND when the lidar lost it (no new evidence while LOST)
   HOSTILE  tracked by lidar continuously for hostile_after seconds without a
@@ -53,7 +54,7 @@ NEUTRALIZED = 3
 @dataclass
 class IffParams:
     gate: float = 2.0            # m, max distance between a fix and a track
-    min_matches: int = 2         # consecutive matches before a track is FRIEND
+    min_matches: int = 4         # consecutive matches before a track is FRIEND
     max_fix_age: float = 1.5     # s, older fixes are ignored
     friend_hold: float = 3.0     # s a track stays FRIEND after its last match
     hostile_after: float = 2.0   # s of lidar tracking without transponder -> HOSTILE

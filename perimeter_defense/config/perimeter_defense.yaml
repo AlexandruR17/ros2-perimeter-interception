@@ -126,7 +126,12 @@ iff:
   ros__parameters:
     rate: 2.0
     gate: 2.0                 # m, transponder fix to track (2 sigma of a 1 m transponder)
-    min_matches: 2            # consecutive matches before a track is FRIEND
+    min_matches: 4            # consecutive matches (seconds) before a track is FRIEND: a soldier
+                              #   walking past an intruder, or leading a detainee across his way,
+                              #   is next to him for two or three seconds, and his fix must not
+                              #   make that track one of ours. His own track keeps its matches for
+                              #   as long as he carries the transponder, so he is FRIEND 4 s after
+                              #   he is first seen and is never declared hostile in between.
     max_fix_age: 1.5          # s
     friend_hold: 3.0          # s a track stays FRIEND after its last transponder match
     hostile_after: 2.0        # s of lidar tracking without transponder -> HOSTILE
