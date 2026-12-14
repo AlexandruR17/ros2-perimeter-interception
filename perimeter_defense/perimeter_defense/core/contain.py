@@ -9,8 +9,8 @@ that they can be tested with pytest:
 
 - block_point: where the UGV has to stand, on the intruder's way to the
   objective;
-- should_warn: whether the loudspeaker may start now, or the UGV has to
-  drive into his way first;
+- should_warn, walk_in_time: whether the loudspeaker may start now, or the
+  UGV has to drive into his way first;
 - retreat_to: how far a UGV that came too close pulls back before it walks
   round to the block point;
 - in_block_position: the UGV is in front of the intruder (within
@@ -67,26 +67,38 @@ def path_length(path: Sequence[XY]) -> float:
     return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
 
 
-def should_warn(in_front: bool, distance: float, contact_distance: float,
-                intruder_eta_s: float, block_eta_s: float, lead_s: float) -> bool:
+def walk_in_time(robot: XY, intruder: XY, velocity: XY, min_distance: float) -> float:
+    """Seconds until he is closer to the UGV than min_distance, if he keeps
+    walking as he walks now; infinite when he is not closing on it."""
+    u = _unit(robot[0] - intruder[0], robot[1] - intruder[1])
+    if u is None:
+        return 0.0
+    closing = velocity[0] * u[0] + velocity[1] * u[1]
+    if closing <= 0.05:
+        return math.inf
+    return max(0.0, (math.dist(robot, intruder) - min_distance) / closing)
+
+
+def should_warn(in_front: bool, walk_in_s: float, intruder_eta_s: float,
+                block_eta_s: float, lead_s: float) -> bool:
     """Whether the loudspeaker warning may start now.
 
     A warned intruder stops where he stands. Warned from the flank, he stops
     with the UGV beside him and himself between it and the block point: in a
     narrow place between buildings there is no room to walk around him, the
-    block position is never taken and the UGV keeps him at arm's length
-    instead of in front of him. So the UGV speaks when it is already in his
-    way (inside the blocking cone) or right next to him, and otherwise drives
-    first and speaks after.
+    block position is never taken and the task times out. So the UGV speaks
+    when it is in his way, and otherwise drives first and speaks after.
 
-    One exception, the case the early warning was written for: if he would
-    reach the objective before the UGV reaches the block point, with less than
-    lead_s to spare, stopping him where he stands is better than losing the
-    objective.
+    Two exceptions, both about stopping him while there is still time:
+
+    - he is walking into the UGV and would be closer than the minimum distance
+      in lead_s: too close for the block to count at all, and he reaches it
+      whatever the UGV does, so he is stopped at arm's length instead;
+    - he would reach the objective before the UGV reaches the block point, with
+      less than lead_s to spare: stopping him where he stands beats losing the
+      objective.
     """
-    if in_front or distance <= contact_distance:
-        return True
-    return intruder_eta_s <= block_eta_s + lead_s
+    return in_front or walk_in_s <= lead_s or intruder_eta_s <= block_eta_s + lead_s
 
 
 def retreat_to(positioned: bool, min_distance: float, contact_distance: float,
