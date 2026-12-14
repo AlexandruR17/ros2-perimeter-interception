@@ -1,6 +1,6 @@
 # SAII4.0 · P3 · KITUL NAV2 · SETĂRILE PROIECTULUI. Singurul fișier de configurare pe care îl modificați.
 # Proiect: interceptarea autonomă a amenințărilor fizice (baza fictivă FOB-3).
-# Secțiunile până la „P3 · misiunea" sunt cele din P2, cu două adăugiri: GIR-1 pornește
+# Secțiunile până la „P3 · misiunea" sunt cele din P2, cu două adăugiri: militarii GIR pornesc
 # (qrf:=true), pentru pasul de predare, iar emulatorul publică mai mulți intruși.
 
 # --- identificare ---------------------------------------------------------------
