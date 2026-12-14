@@ -299,7 +299,7 @@ class Pas(PasMasurat):
         # End of the previous incident (not measured): the personnel took the intruder
         # over (step 7, emulated: track neutralized) and the operator closed the lost tracks.
         for i, t in self.tracks.items():
-            if t.state in THREAT:
+            if t.state in THREAT and t.classification != Track.CLASS_FRIEND:
                 self.neutralize_pub.publish(UInt32(data=i))
         for i in sorted(self.seen_ids):
             self.ack_pub.publish(String(data=f'CLOSE {i}'))

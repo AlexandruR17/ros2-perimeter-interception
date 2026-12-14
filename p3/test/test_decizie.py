@@ -127,3 +127,19 @@ def test_validarea_se_face_pe_starea_curenta_nu_pe_copia_regulii():
     pierdut = [Amenintare(id='I1', alarma_s=0.0, track=0)]     # trackul s-a pierdut intre timp
     ok, motiv = valideaza(prop, pierdut, ugvuri())
     assert not ok and 'track' in motiv
+
+
+def test_two_margins_just_as_small_are_served_oldest_alarm_first():
+    """The margins are estimates: between two incidents that are equally urgent the
+    intelligent rule keeps the order of the alarms instead of following the noise."""
+    vechi = Amenintare(id='I1', alarma_s=0.0, track=1, t_obiectiv_s=30.0, urmarit=True,
+                       dist_ugv={'lup2': 10.0, 'lup3': 20.0}, eta_ugv={'lup2': 8.0, 'lup3': 14.0})
+    nou = Amenintare(id='I2', alarma_s=4.0, track=2, t_obiectiv_s=28.5, urmarit=True,
+                     dist_ugv={'lup2': 12.0, 'lup3': 18.0}, eta_ugv={'lup2': 9.0, 'lup3': 13.0})
+    flota = ugvuri()
+    # 22.0 s against 19.5 s: inside the tolerance, so the older alarm goes first.
+    prop = alege_scor([vechi, nou], flota, orizont_s=25.0, toleranta_s=3.0)
+    assert prop.amenintare.id == 'I1' and 'la fel de mici' in prop.motiv
+    # With no tolerance the smallest margin wins, even by 2.5 s.
+    prop = alege_scor([vechi, nou], flota, orizont_s=25.0, toleranta_s=0.0)
+    assert prop.amenintare.id == 'I2'

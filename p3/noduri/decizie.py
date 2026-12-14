@@ -97,10 +97,16 @@ def marja(a: Amenintare, ugv: str) -> float:
 
 
 def alege_scor(amenintari: Sequence[Amenintare], ugvuri: Sequence[Ugv],
-               orizont_s: float = 25.0, penalizare_paza_s: float = 6.0) -> Optional[Propunere]:
+               orizont_s: float = 25.0, penalizare_paza_s: float = 6.0,
+               toleranta_s: float = 3.0) -> Optional[Propunere]:
     """The intelligent component: the incident that is lost first, by the UGV that is in
     time for it; a UGV that is guarding the objective costs penalizare_paza_s extra,
     because the other one then has to drive to the guard point.
+
+    The margins are estimates: two incidents whose margins are within toleranta_s of
+    each other are equally urgent, and between those the oldest alarm goes first, as in
+    the reference rule. Without it the order of two equally urgent incidents would be
+    decided by the estimation error.
 
     Incidents whose estimate is missing or too old are not scored: if none can be
     scored, the reference rule answers and the proposal is marked estimata=False, which
@@ -131,8 +137,13 @@ def alege_scor(amenintari: Sequence[Amenintare], ugvuri: Sequence[Ugv],
         a = min(scorabile, key=lambda x: (min(cost(u, x) for u in libere), x.id))
         de_ce = f'toate marjele peste {orizont_s:.0f} s; cel mai apropiat'
     else:
-        a = min(scorabile, key=lambda x: (marje[x.id], x.id))
+        cea_mai_mica = min(marje[x.id] for x in scorabile)
+        la_fel = [x for x in scorabile if marje[x.id] <= cea_mai_mica + toleranta_s]
+        a = min(la_fel, key=lambda x: (x.alarma_s, x.id))
         de_ce = f'marja cea mai mica, {marje[a.id]:.0f} s'
+        if len(la_fel) > 1:
+            de_ce = (f'marje la fel de mici (±{toleranta_s:.0f} s): '
+                     f'{marje[a.id]:.0f} s, alarma cea mai veche')
     u = min(libere, key=lambda x: (cost(x, a), x.nume))
     paza = ', desi pazeste' if u.pazeste else ''
     detaliu = ', '.join(f'{x.id} {marje[x.id]:.0f} s' for x in scorabile)
