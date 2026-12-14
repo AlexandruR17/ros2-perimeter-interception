@@ -81,7 +81,12 @@ Engagement (parameter 'engagement'):
            objective (never closer than min_distance) and, once there (within
            contact_distance, inside the block_cone_deg cone), WARNs him by
            loudspeaker (ROBOT_WARNING alert on /fleet/alerts every
-           warn_period s), repositioning when he steps out of the cone. When
+           warn_period s), repositioning when he steps out of the cone. The
+           warning waits until the UGV is in his way (core/contain.py,
+           should_warn): warned from the flank he stops there, and between two
+           buildings the UGV cannot walk around him afterwards. It speaks from
+           the flank only when he would otherwise reach the objective first,
+           within warn_lead s. When
            he complies (stopped, or walking away from the objective, for
            comply_time s) it keeps CONTACT. In both it asks for a soldier
            (PERSONNEL_REQUEST every personnel_period s). A soldier within 2 m
@@ -134,7 +139,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense.core import roles
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor, SearchMemory,
-                                            block_point, heading_point, in_block_position, keep_distance)
+                                            block_point, heading_point, in_block_position, keep_distance,
+                                            path_length, should_warn)
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec
@@ -239,7 +245,8 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('engagement', 'contain')     # contain (never captures) or capture
         self.declare_parameter('approach_distance', 6.0)    # m, closer: drive to the block point
         self.declare_parameter('contact_distance', 3.0)     # m, in front of him within this: in contact
-        self.declare_parameter('warn_distance', 4.5)        # m, the warning starts this close, from any side
+        self.declare_parameter('warn_distance', 4.5)        # m, the warning reaches him from this far
+        self.declare_parameter('warn_lead', 2.0)            # s, warn from the flank only this close to losing him
         self.declare_parameter('min_distance', 1.5)         # m, never closer to the intruder
         self.declare_parameter('block_standoff', 2.0)       # m in front of him on his way to the objective
         self.declare_parameter('block_cone_deg', 45.0)      # half angle of the blocking cone
@@ -311,6 +318,8 @@ class InterceptorAllocatorNode(Node):
         self.approach_d = float(gp('approach_distance'))
         self.contact_d = float(gp('contact_distance'))
         self.warn_d = float(gp('warn_distance'))
+        self.warn_lead = float(gp('warn_lead'))
+        self.stop_speed = float(gp('stop_speed'))
         self.min_d = float(gp('min_distance'))
         self.block_standoff = float(gp('block_standoff'))
         self.cone = float(gp('block_cone_deg'))
@@ -644,6 +653,7 @@ class InterceptorAllocatorNode(Node):
         goal = self.clamp_inside(*keep_distance(block_point(path, self.block_standoff, self.min_d),
                                                 him, self.min_d))
         positioned = in_block_position(me, him, ahead, self.contact_d, self.cone)
+        in_front = in_block_position(me, him, ahead, self.warn_d, self.cone)
         complied = self.compliance.update(t.id, now, him, (t.velocity.x, t.velocity.y), self.objective)
         facing = math.atan2(him[1] - goal[1], him[0] - goal[0])
         r.eta = self.driving_distance(r, goal) / self.planning_speed
@@ -673,7 +683,10 @@ class InterceptorAllocatorNode(Node):
         else:
             self.cancel_goal(r)                     # in front of him: stay
             r.eta = 0.0
-        if r.role == RoleAssignment.WARN and now - r.last_warn >= self.warn_period:
+        his_speed = math.hypot(t.velocity.x, t.velocity.y)
+        his_eta = path_length(path) / his_speed if his_speed > self.stop_speed else math.inf
+        speak = should_warn(in_front, d, self.contact_d, his_eta, r.eta, self.warn_lead)
+        if r.role == RoleAssignment.WARN and speak and now - r.last_warn >= self.warn_period:
             r.last_warn = now
             self.raise_alert(Alert.TYPE_ROBOT_WARNING, Alert.SEVERITY_WARNING, r, t, him,
                              f'{callsign(r.name)}: STOP! Restricted military area. Stay where you are.')

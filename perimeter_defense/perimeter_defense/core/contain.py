@@ -9,6 +9,8 @@ that they can be tested with pytest:
 
 - block_point: where the UGV has to stand, on the intruder's way to the
   objective;
+- should_warn: whether the loudspeaker may start now, or the UGV has to
+  drive into his way first;
 - in_block_position: the UGV is in front of the intruder (within
   contact_distance and inside the cone around the intruder's way);
 - keep_distance: pushes a goal back so that it is never closer than
@@ -56,6 +58,33 @@ def block_point(path: Sequence[XY], standoff: float, min_distance: float) -> XY:
     UGV stands on the objective."""
     d = max(standoff, min_distance)
     return point_on_path(path, d)
+
+
+def path_length(path: Sequence[XY]) -> float:
+    """Length of a polyline, in metres."""
+    return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
+
+
+def should_warn(in_front: bool, distance: float, contact_distance: float,
+                intruder_eta_s: float, block_eta_s: float, lead_s: float) -> bool:
+    """Whether the loudspeaker warning may start now.
+
+    A warned intruder stops where he stands. Warned from the flank, he stops
+    with the UGV beside him and himself between it and the block point: in a
+    narrow place between buildings there is no room to walk around him, the
+    block position is never taken and the UGV keeps him at arm's length
+    instead of in front of him. So the UGV speaks when it is already in his
+    way (inside the blocking cone) or right next to him, and otherwise drives
+    first and speaks after.
+
+    One exception, the case the early warning was written for: if he would
+    reach the objective before the UGV reaches the block point, with less than
+    lead_s to spare, stopping him where he stands is better than losing the
+    objective.
+    """
+    if in_front or distance <= contact_distance:
+        return True
+    return intruder_eta_s <= block_eta_s + lead_s
 
 
 def heading_point(path: Sequence[XY], look_ahead: float) -> XY:
