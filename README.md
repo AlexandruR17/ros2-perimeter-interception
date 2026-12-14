@@ -739,20 +739,23 @@ soldier who turned back).
 
 **IFF.** Transponder fixes (1 Hz, 1 m error) are associated one-to-one with the
 lidar tracks (Hungarian algorithm, 2 m gate, fix age compensated with the track
-velocity). A track is FRIEND after two consecutive matches, keeps it for 3 s
-after the last match and while LOST. HOSTILE needs 2 s of continuous lidar
-tracking without any match, so a short clutter track never qualifies and a
-single match (an intruder running past a soldier whose own track is not seen)
-delays the decision instead of making him a friend. A FRIEND outside the
-authorized zones (1.5 m tolerance) raises an alert, never an intercept;
-soldiers on an escort duty are exempt. Robots are only sent to ALERT tracks and
-HOSTILE tracks.
+velocity). A track is FRIEND after four consecutive matches, that is four
+seconds, keeps it for 3 s after the last match and while LOST. Four is what it
+takes for the fixes of a soldier who walks past an intruder, or who leads a
+detainee across his way, not to identify that intruder as one of ours. HOSTILE
+needs 2 s of continuous lidar tracking without any match, so a short clutter
+track never qualifies and a single match (an intruder running past a soldier
+whose own track is not seen) delays the decision instead of making him a
+friend. A FRIEND outside the authorized zones (1.5 m tolerance) raises an
+alert, never an intercept; soldiers on an escort duty are exempt. Robots are
+only sent to ALERT tracks and HOSTILE tracks.
 
 **Detention.** Captured tracks keep following the detections of the person
 (escorted away), without changing state, and a track that appears within 1 m
-of a captured person is merged into it, so the escort does not create new
-tracks. Inside the detention building the person is hidden from the lidars;
-the track is deleted and the board keeps the entry as DETAINED.
+of a captured person, where it was created, is merged into it, so the escort
+does not create new tracks while somebody who walks through the hand-over
+keeps his own. Inside the detention building the person is hidden from the
+lidars; the track is deleted and the board keeps the entry as DETAINED.
 
 ## Background research
 
