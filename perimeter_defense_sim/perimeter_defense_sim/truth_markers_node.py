@@ -28,9 +28,9 @@ from visualization_msgs.msg import Marker, MarkerArray
 STATE_TEXT = {'waiting': 'WAITING', 'walking': 'WALKING', 'running': 'RUNNING',
               'captured': 'CAPTURED', 'reached_target': 'AT TARGET', 'escorted': 'ESCORTED',
               'to_cell': 'ESCORTED', 'detained': 'DETAINED', 'patrol': 'PATROL',
-              'observing': 'OBSERVING', 'dispatched': 'TO CAPTIVE', 'escorting': 'ESCORTING',
-              'handover': 'HANDOVER', 'returning': 'RETURNING', 'exfiltrating': 'EXFILTRATING',
-              'escaped': 'ESCAPED'}
+              'at_post': 'AT POST', 'observing': 'OBSERVING', 'dispatched': 'TO CAPTIVE',
+              'escorting': 'ESCORTING', 'handover': 'HANDOVER', 'returning': 'RETURNING',
+              'exfiltrating': 'EXFILTRATING', 'escaped': 'ESCAPED'}
 # Umpire banner per exercise event: title, subtitle, colour (RGB).
 BANNERS = {
     'OBJECTIVE_COMPROMISED': ('OBIECTIV COMPROMIS', 'INTRUSUL A AJUNS LA DEPOZITUL DE MUNITIE', (1.0, 0.2, 0.15)),

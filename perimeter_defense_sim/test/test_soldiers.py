@@ -5,7 +5,7 @@ import os
 
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
 from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, can_see, loop_waypoints,
-                                            pick_captive, pursuit_step)
+                                            pick_captive, pursuit_step, reported_state)
 from perimeter_defense_world.geometry import load_layout
 
 ZONES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -91,3 +91,11 @@ def _point_to_segment(p, a, b):
     length = dx * dx + dy * dy
     t = 0.0 if length == 0.0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length))
     return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def test_a_soldier_at_his_post_does_not_report_himself_on_patrol():
+    assert reported_state('patrol', True) == 'at_post'
+    assert reported_state('patrol', False) == 'patrol'
+    # Once he is sent, the post makes no difference: the state is the work he does.
+    assert reported_state('escorting', True) == 'escorting'
+    assert reported_state('returning', True) == 'returning'

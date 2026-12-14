@@ -84,3 +84,13 @@ def pick_captive(captured: Dict[str, XY], near: XY, radius: float) -> Optional[s
     if best is None or math.dist(best[1], near) > radius:
         return None
     return best[0]
+
+
+def reported_state(mode: str, at_post: bool) -> str:
+    """What the soldier's state topic says.
+
+    A soldier who holds a post is in patrol mode but walks nowhere, so the
+    overlay would call him PATROL next to a marker that never moves. He reports
+    at_post instead, the same word the operator reads on the status board.
+    """
+    return 'at_post' if at_post and mode == 'patrol' else mode

@@ -39,7 +39,8 @@ from std_msgs.msg import String
 from perimeter_defense_msgs.msg import Alert, Custody, Track, TrackArray, Transponder
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
 from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, can_see, loop_waypoints,
-                                            nearest_index, pick_captive, pursuit_step)
+                                            nearest_index, pick_captive, pursuit_step,
+                                            reported_state)
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
@@ -242,7 +243,7 @@ class SoldierControllerNode(Node):
                 continue
             self.observe(s, now)
             self.step(s, now)
-            s.state_pub.publish(String(data=s.mode))
+            s.state_pub.publish(String(data=reported_state(s.mode, s.post is not None)))
         self.flush_radio(now)
 
     def observe(self, s: SoldierState, now: float) -> None:
