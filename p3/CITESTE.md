@@ -6,11 +6,13 @@
 - **Misiunea (din P1):** apărarea perimetrului bazei fictive FOB-3. Senzorul de gard sau lidarul
   semnalează trecerea gardului, urmărirea confirmă persoana, IFF o declară ostilă, un UGV este alocat
   și se interpune între ea și depozitul de muniție, o somează prin difuzor, menține contactul, cere
-  personal, predă persoana soldatului GIR-1 după confirmarea operatorului și revine la patrulare.
+  personal, predă persoana celui mai apropiat militar din grupa de intervenție rapidă (GIR) după
+  confirmarea operatorului și revine la patrulare.
   Al doilea UGV păzește obiectivul tot timpul. Sistemul este non-letal: robotul nu capturează.
 - **Pasul din P2 refolosit:** pasul 5, „Interceptează" (`noduri/pas.py`), cu verificarea poziției de
   blocare din pasul 6.
-- **Modul:** gazebo (simularea proprie: lumea FOB-3, doi UGV cu Nav2 și soldatul GIR-1, pornită prin `LANSARE`)
+- **Modul:** gazebo (simularea proprie: lumea FOB-3, doi UGV cu Nav2 și cei cinci militari GIR de la
+  posturile lor, pornită prin `LANSARE`)
 - **Componenta inteligentă:** nivelul 1, o decizie deterministă cu scor: dintre incidentele deschise
   alege pe cel cu marja estimată cea mai mică și UGV-ul care ajunge primul în poziția de blocare,
   penalizând UGV-ul care păzește obiectivul.
@@ -36,7 +38,7 @@ de aici vine decizia măsurată la secțiunea 5: ce incident se tratează întâ
 | 3. alocarea: ce robot pleacă, ce incident urmează | decizia misiunii (`alege_referinta` / `alege_inteligent`), transmisă alocatorului pe `/c2/tasking` | nu direct; efectul ei se vede în măsurători |
 | 4–5. apropierea și interceptarea | `noduri/pas.py`, pasul din P2 | **da**, ca la P2 |
 | 6. somația și menținerea contactului | tot în `noduri/pas.py`: condiția de succes cere ca alocatorul să fi trecut la WARN sau CONTACT | **da** |
-| 7–8. cererea de personal, sosirea lui GIR-1, confirmarea operatorului, predarea, revenirea la patrulare | `noduri/pas_predare.py` | **da**, pas nou în P3 |
+| 7–8. cererea de personal, sosirea militarului GIR, confirmarea operatorului, predarea, revenirea la patrulare | `noduri/pas_predare.py` | **da**, pas nou în P3 |
 
 **Ce rulează pentru o sarcină.** `executa_sarcina(s)` leagă sarcina de track-ul urmăritorului, apoi
 rulează cei doi pași măsurați, în ordine: întâi interceptarea, apoi predarea. Sarcina este reușită
@@ -84,10 +86,10 @@ alocatorul își alegea singur cea mai urgentă țintă și ignora alegerea coor
 | **Sursa de informație a deciziei** | — | pozițiile și vitezele estimate de `tracker` (filtru Kalman peste detecțiile cu zgomot) și pozițiile proprii ale UGV-urilor din `/fleet/transponders` (eroare circa 1 m) | — |
 | Urmărirea, IFF, alocarea | nodurile reale `tracker`, `iff`, `interceptor_allocator` (contribuția mea) | — | — |
 | Reacția intrusului la somație | — | se oprește la o avertizare (`/fleet/alerts`, ROBOT_WARNING) emisă la sub 3 m de el, de un UGV aflat la sub 5 m | ocolirea, ignorarea |
-| Soldatul GIR-1 | actor în Gazebo, cu traseu A*, transponder și rapoarte radio (`soldier_controller`) | poziția intrușilor pe care îi vede: `/sim/actors/<id>/pose`, de la emulator, pentru că intrușii nu sunt actori | ceilalți trei soldați (`soldiers:=false`) |
+| Militarii GIR-1 ... GIR-5 | actori în Gazebo, ficși la posturile din `zones.yaml`, cu transponder și rapoarte radio (`soldier_controller`); pleacă doar când un UGV în contact cere personal, iar cel mai apropiat liber este trimis | poziția intrușilor pe care îi văd: `/sim/actors/<id>/pose`, de la emulator, pentru că intrușii nu sunt actori | cei trei soldați în patrulare (`soldiers:=false`) |
 | Confirmarea operatorului | — | `noduri/pas_predare.py` publică `HANDOVER T<id>` pe `/c2/ack` în numele operatorului (`confirmare:=auto`); cu `confirmare:=manual` o dă un om | interfața grafică a operatorului |
 | Legătura radio | canalul radio simulat (`radio_channel`), monitorul de legătură la bord | — | bruiajul |
-| Escortarea la celulă | actorul GIR-1 pleacă spre clădirea de detenție | — | starea `detained` nu este măsurată: sarcina se încheie la predare |
+| Escortarea la celulă | militarul care a preluat persoana pleacă spre clădirea de detenție, apoi se întoarce la postul lui | — | starea `detained` nu este măsurată: sarcina se încheie la predare |
 
 Valorile adevărate (pozițiile reale ale intrușilor, timpii lor până la depozit) sunt publicate de
 emulator pe `/sim/emulated/intrusi` și sunt citite **numai** de `evalueaza()`, la finalul fiecărei
@@ -97,7 +99,7 @@ proiectului nu se abonează la aceste topicuri.
 ## 3. Cum se rulează
 
 Pașii standard. `1_mediu.sh` compilează singur pachetele din `ws/src` la prima pornire (circa 2 minute),
-apoi pornește lumea FOB-3, cei doi UGV cu Nav2 și soldatul GIR-1. Lăsați T1 deschis cât lucrați.
+apoi pornește lumea FOB-3, cei doi UGV cu Nav2 și militarii GIR. Lăsați T1 deschis cât lucrați.
 
 ```bash
 ./0_verifica.sh                       # o dată: verifică mediul

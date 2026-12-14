@@ -2,11 +2,11 @@
 """SAII4.0 P3 - measured step: steps 6-8 of the P1 mission, "Hand over to the personnel".
 
 The second step of a task, after the interception. The UGV keeps contact with
-the intruder it has blocked and asks for personnel; the quick reaction soldier
-GIR-1 comes from his post, reports himself on scene by radio, the operator
-confirms the hand-over, and only then does the UGV let go and return to
-patrol. The UGV never captures anybody: it holds the contact until a person
-takes over, which is the non-lethal, human-in-the-loop rule of P1.
+the intruder it has blocked and asks for personnel; the closest free soldier of
+the quick reaction group comes from his post, reports himself on scene by radio,
+the operator confirms the hand-over, and only then does the UGV let go and
+return to patrol. The UGV never captures anybody: it holds the contact until a
+person takes over, which is the non-lethal, human-in-the-loop rule of P1.
 
 The contract of the step, as code:
   preconditie()  the UGV of the task is in WARN or CONTACT on the track of the

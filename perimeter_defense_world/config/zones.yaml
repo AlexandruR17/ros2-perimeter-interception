@@ -85,6 +85,13 @@ authorized_zones:
     polygon: [[13.5, 14.5], [25.5, 14.5], [25.5, 25.0], [13.5, 25.0]]
   - name: detention_area
     polygon: [[29.5, 5.8], [36.5, 5.8], [36.5, 13.4], [29.5, 13.4]]
+  # The two sentry posts outside the three compounds. Small areas, so that a soldier
+  # standing at his post is not reported by the IFF as own personnel outside the
+  # authorized zones (while he is sent to an incident he is exempt anyway).
+  - name: post_south
+    polygon: [[25.0, 2.6], [28.0, 2.6], [28.0, 5.5], [25.0, 5.5]]
+  - name: post_depot_west
+    polygon: [[13.6, 4.0], [16.5, 4.0], [16.5, 7.0], [13.6, 7.0]]
 
 # Captured intruders are escorted to the detention building by the UGV that
 # captured them (or by a soldier in the scenario with soldiers). The UGV stops
@@ -104,12 +111,20 @@ soldiers:
   soldier1: {callsign: "SLD-1", route: [[4.0, 4.2], [12.0, 4.2], [12.0, 13.8], [4.0, 13.8]]}
   soldier2: {callsign: "SLD-2", route: [[15.0, 15.2], [25.0, 15.2], [25.0, 24.5], [15.0, 24.5]]}
   soldier3: {callsign: "SLD-3", route: [[30.2, 12.6], [35.4, 12.6]]}
-  # Quick reaction soldiers (P1 mission): wait at their posts and are the first sent
-  # when a UGV in contact asks for personnel. GIR-1 next to the detention building in
-  # the east, GIR-2 at the western post, so that a second incident is not left waiting
-  # while the first intruder is being escorted to detention.
-  qrf1: {callsign: "GIR-1", route: [[30.6, 13.0], [31.6, 13.0]]}
-  qrf2: {callsign: "GIR-2", route: [[5.0, 15.5], [6.0, 15.5]]}
+  # Quick reaction soldiers (P1 mission): they stand still at their posts and do not
+  # move until a UGV in contact asks for personnel, then the closest of them is sent.
+  # Two points per post: the place where he stands and the direction he faces, like the
+  # parking place of the transport UGV below. The posts are spread over the base so that
+  # a second incident is not left waiting while the first intruder is escorted to
+  # detention: GIR-1 by the detention building, GIR-2 by the command building, GIR-3
+  # north of the hangar, GIR-4 on the southern road east of the depot and GIR-5
+  # between the barracks and the depot. Every post stands at least 1.8 m off the patrol
+  # routes of the UGVs, so a robot on its round does not have to drive around a soldier.
+  qrf1: {callsign: "GIR-1", route: [[31.5, 13.2], [30.5, 13.2]]}
+  qrf2: {callsign: "GIR-2", route: [[6.0, 16.9], [6.0, 15.9]]}
+  qrf3: {callsign: "GIR-3", route: [[20.5, 24.5], [21.5, 24.5]]}
+  qrf4: {callsign: "GIR-4", route: [[26.5, 4.0], [25.5, 4.0]]}
+  qrf5: {callsign: "GIR-5", route: [[15.0, 5.0], [16.0, 5.0]]}
 
 patrol_routes:
   lup1: [[3.5, 24.5], [14.0, 24.5], [13.5, 15.0], [3.5, 15.0]]

@@ -15,7 +15,7 @@ matter, and it is the decision this mission measures.
                          track that came in by its breach
   executa_sarcina(s)     two measured steps, in this order:
                            noduri/pas.py          intercept and block him (P2)
-                           noduri/pas_predare.py  ask for personnel, GIR-1
+                           noduri/pas_predare.py  ask for personnel, a GIR
                                                   comes, the operator confirms,
                                                   the UGV goes back to patrol
   trateaza_esec(s, m)    he hid and the track was lost: the UGV searches, the
@@ -98,6 +98,8 @@ class MisiuneFOB3(Misiune):
         p('block_standoff', 2.0)          # m in front of the intruder, as in the allocator
         p('orizont_s', 40.0)              # s, above this margin nobody is in danger
         p('penalizare_paza_s', 6.0)       # s added to the UGV that is guarding the objective
+        p('toleranta_marja_s', 3.0)       # s: two margins this close are equally urgent, and
+                                          #   between them the oldest alarm goes first
         p('vechime_max_s', 1.5)           # s, older data is not the current state
         p('asteptare_alarma_s', 40.0)     # s to wait for the first track of a mission
         p('fereastra_decizie_s', 5.0)     # s the C2 waits, after the first track, for the other
@@ -127,6 +129,9 @@ class MisiuneFOB3(Misiune):
         self.legat = {}                   # task id -> track id
         self.vazute = set()               # tracks already bound or seen
         self.prima = {}                   # track -> position where it was first seen
+        self.ultima = {}                  # track -> position where it was seen last. The first
+                                          #   tracks can arrive before the first mission is
+                                          #   prepared, so both start here as well.
         self.propunere = None             # the last proposal of a rule
         self.fara_estimare = 0
         self.drum = {}                    # robot -> metres driven, from the transponders
@@ -352,7 +357,8 @@ class MisiuneFOB3(Misiune):
 
     def alege_inteligent(self, ramase):
         prop = decizie.alege_scor(self.situatie(ramase), self.flota(),
-                                  self.g('orizont_s'), self.g('penalizare_paza_s'))
+                                  self.g('orizont_s'), self.g('penalizare_paza_s'),
+                                  self.g('toleranta_marja_s'))
         if prop is not None and not prop.estimata:
             self.fara_estimare += 1
         return self._aplica(prop, ramase)
@@ -396,6 +402,8 @@ class MisiuneFOB3(Misiune):
         self.adevar, self.t_adevar = {}, None
         self.tasking_pub.publish(String(data='CLEAR'))
         for i, t in self.tracks.items():          # close the previous incident
+            if t.classification == Track.CLASS_FRIEND:
+                continue                          # own personnel: their tracks are not incidents
             if t.state in THREAT:
                 self.neutralize_pub.publish(UInt32(data=i))
             self.ack_pub.publish(String(data=f'CLOSE {i}'))

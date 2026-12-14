@@ -4,14 +4,15 @@ their patrol to investigate the alert and follow the track. The base is
 fully robotic: the UGV that captures the intruder escorts him to the
 detention building.
 
-With soldiers:=true three soldiers walk around the base: they carry
-transponders (recognised as FRIEND), radio spot reports when they see the
-intruder, and escort a captured intruder to the detention building instead
-of the UGV.
+With soldiers:=true three more soldiers walk around the base, on top of the
+quick reaction soldiers at their posts: they all carry transponders
+(recognised as FRIEND), radio spot reports when they see the intruder, and
+escort a captured intruder to the detention building instead of the UGV.
 
 P1 mission (engagement:=contain, default): the UGVs never capture. The
 engaged UGV blocks the intruder in front of him, warns him by loudspeaker and
-keeps contact; the quick reaction soldier GIR-1 (qrf:=true, default) comes,
+keeps contact; the closest free quick reaction soldier (qrf:=true, default,
+five posts around the base) comes,
 and after the operator confirms the hand-over (dashboard ACK, or
 "HANDOVER <id>" on /c2/ack) escorts him to the detention building. The
 intruder's reaction to the warnings is on_warning:=stop|evade|ignore. The
@@ -68,9 +69,10 @@ def _launch(context, *args, **kwargs):
     if g('soldiers').lower() == 'true':
         soldiers = list(load_layout().soldiers)
     elif g('qrf').lower() == 'true':
-        # Only the quick reaction soldiers, at their posts. The ones on patrol walk past
-        # intruders, and with perception:=emulated they have no track of their own for
-        # their transponder fix to claim, so it can claim the intruder's.
+        # Only the quick reaction soldiers, at their posts. The ones on patrol walk the
+        # whole base, and with perception:=emulated they are not detected at all, so their
+        # transponder fixes have no track of their own to bind to and spend the day next to
+        # the tracks of other people. A soldier at his post only leaves it when he is sent.
         soldiers = [s for s in load_layout().soldiers if s.startswith('qrf')]
     else:
         soldiers = []
@@ -202,7 +204,7 @@ def generate_launch_description() -> LaunchDescription:
                                           'external emulator publishes, so the soldiers can see them '
                                           '(e.g. I1,I2,I3)'),
         DeclareLaunchArgument('qrf', default_value='true',
-                              description='quick reaction soldier GIR-1 at the detention building'),
+                              description='quick reaction soldiers at their posts around the base'),
         DeclareLaunchArgument('on_warning', default_value='stop',
                               description='intruder reaction to a UGV warning: stop, evade or ignore'),
         DeclareLaunchArgument('handover_confirm', default_value='operator',

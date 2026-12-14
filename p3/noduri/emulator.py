@@ -25,11 +25,11 @@ replaces both:
   * they are bodies: an intruder does not walk through a UGV standing in his
     way (he waits while a UGV is within 0.9 m ahead of him). They are not in
     Gazebo, so the lidar and the Nav2 costmaps do not see them;
-  * once a track is neutralized (/threats/neutralize, the hand-over to GIR-1)
+  * once a track is neutralized (/threats/neutralize, the hand-over to the GIR)
     the intruder it belongs to is taken away: no more detections from him;
   * every intruder is also published on /sim/actors/<id>/pose and
     /sim/actors/<id>/state, the topics a Gazebo actor would publish, so the
-    soldier GIR-1 can walk to the person he was sent to and report himself on
+    soldiers of the GIR can walk to the person they were sent to and report on
     scene. Launch with emulated_intruders:=I1,I2,I3 for the soldier to read them.
 
 Injected failure (scenario "esec", the P1 failure "intruder lost from

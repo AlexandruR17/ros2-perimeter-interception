@@ -65,3 +65,29 @@ def test_pursuit_reaches_end():
 def test_pick_captive():
     assert pick_captive({'a': (1.0, 1.0), 'b': (9.0, 9.0)}, (8.0, 8.0), 4.0) == 'b'
     assert pick_captive({'a': (1.0, 1.0)}, (8.0, 8.0), 4.0) is None
+
+
+def test_quick_reaction_posts_stand_clear_of_the_robots():
+    """A post is a place to stand at, not a route: the first point is where the soldier
+    waits, the second only the direction he faces. He must not stand in the way of a
+    patrolling UGV, inside a building or against the fence."""
+    posts = {n: s for n, s in LAYOUT.soldiers.items() if n.startswith('qrf')}
+    assert len(posts) >= 4
+    routes = [r for name, r in LAYOUT.patrol_routes.items() if name not in ('base', 'trn1')]
+    for n, s in posts.items():
+        assert len(s.route) == 2, n
+        p = s.route[0]
+        assert LAYOUT.is_inside_fence(p), (s.callsign, p)
+        for b in LAYOUT.obstacles():
+            assert not b.contains(p, margin=0.8), (s.callsign, b.name)
+        for route in routes:
+            loop = list(route) + [route[0]]
+            for a, b in zip(loop, loop[1:]):
+                assert _point_to_segment(p, a, b) >= 1.8, (s.callsign, a, b)
+
+
+def _point_to_segment(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = dx * dx + dy * dy
+    t = 0.0 if length == 0.0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)

@@ -1,7 +1,9 @@
 """Own soldiers on foot (simulation side, common base).
 
 Each soldier:
-  - walks his patrol loop from zones.yaml (A* between the waypoints);
+  - walks his patrol loop from zones.yaml (A* between the waypoints), or, if he is a
+    quick reaction soldier (qrf), stands still at his post and only leaves it when he
+    is sent to an incident;
   - carries a transponder: /perimeter/transponders, 1 Hz, ~1 m error;
   - stops and radios spot reports (/perimeter/spot_reports) when he sees an
     intruder inside the fence; he cannot stop the intruder himself;
@@ -62,6 +64,7 @@ class SoldierState:
     captive: str = ''
     mode_since: float = 0.0
     request_time: float = 0.0       # latest personnel request followed (responding)
+    post: Optional[XY] = None       # fixed post: he waits here instead of patrolling
 
 
 class SoldierControllerNode(Node):
@@ -87,6 +90,7 @@ class SoldierControllerNode(Node):
         self.declare_parameter('qrf', ['qrf1'])             # quick reaction soldiers, sent first
         self.declare_parameter('on_scene_distance', 2.0)    # m from the intruder: ON_SCENE
         self.declare_parameter('request_timeout', 30.0)     # s without a new request: go back
+        self.declare_parameter('post_tolerance', 0.3)       # m, how exactly he keeps his post
 
         g = lambda n: self.get_parameter(n).value   # noqa: E731
         self.layout = load_layout(g('zones_file') or None)
@@ -103,6 +107,7 @@ class SoldierControllerNode(Node):
         self.qrf = set(n for n in g('qrf') if n)
         self.on_scene_d = float(g('on_scene_distance'))
         self.request_timeout = float(g('request_timeout'))
+        self.post_tol = float(g('post_tolerance'))
         self.neutralized: set = set()
         obs = ObserverParams(self.observe_range, float(g('observe_time')), float(g('report_period')))
 
@@ -110,9 +115,13 @@ class SoldierControllerNode(Node):
         self.soldiers: Dict[str, SoldierState] = {}
         for n in names:
             spec = self.layout.soldiers[n]
+            # A quick reaction soldier holds a post: the first point of his route is the
+            # place he stands at (the second one only tells the world which way he faces),
+            # so his "patrol" is that single place and he walks nowhere until he is sent.
+            post = (float(spec.route[0][0]), float(spec.route[0][1])) if n in self.qrf else None
+            patrol = [post, post] if post else plan_route(self.planner, loop_waypoints(spec.route))
             self.soldiers[n] = SoldierState(
-                name=n, callsign=spec.callsign,
-                patrol=plan_route(self.planner, loop_waypoints(spec.route)),
+                name=n, callsign=spec.callsign, patrol=patrol, post=post,
                 cmd_pub=self.create_publisher(Vector3, f'/actor/{n}/cmd_vel', 10),
                 state_pub=self.create_publisher(String, f'/sim/actors/{n}/state', 10),
                 sightings=SightingLog(obs))
@@ -268,6 +277,9 @@ class SoldierControllerNode(Node):
         if s.mode == 'observing':
             self.send(s, (0.0, 0.0))
             return
+        if s.mode == 'patrol' and s.post:
+            self.hold_post(s)
+            return
         if s.mode == 'patrol':
             v, s.seg, done = pursuit_step(s.pose, s.path, s.seg, self.lookahead, self.walk)
             if done:
@@ -277,7 +289,7 @@ class SoldierControllerNode(Node):
         if s.mode == 'returning':
             v, s.seg, done = pursuit_step(s.pose, s.path, s.seg, self.lookahead, self.walk)
             if done:
-                i = nearest_index(s.patrol, s.pose)
+                i = 0 if s.post else nearest_index(s.patrol, s.pose)
                 self.set_mode(s, 'patrol', s.patrol)
                 s.seg = min(i, len(s.patrol) - 2)
             self.send(s, v)
@@ -366,11 +378,20 @@ class SoldierControllerNode(Node):
         else:
             self.send(s, (0.0, 0.0))
 
+    def hold_post(self, s: SoldierState) -> None:
+        """Stand still at the post; only step back onto it if he drifted off."""
+        d = math.dist(s.pose, s.post)
+        if d <= self.post_tol:
+            self.send(s, (0.0, 0.0))
+            return
+        speed = min(self.walk, d * 2.0)
+        self.send(s, ((s.post[0] - s.pose[0]) / d * speed, (s.post[1] - s.pose[1]) / d * speed))
+
     def go_back(self, s: SoldierState) -> None:
-        i = nearest_index(s.patrol, s.pose)
-        path = self.planner.plan(s.pose, s.patrol[i])
+        back = s.post or s.patrol[nearest_index(s.patrol, s.pose)]
+        path = self.planner.plan(s.pose, back)
         s.track_id, s.captive = 0, ''
-        self.set_mode(s, 'returning', path or [s.pose, s.patrol[i]])
+        self.set_mode(s, 'returning', path or [s.pose, back])
 
     def send(self, s: SoldierState, v: Tuple[float, float]) -> None:
         s.cmd_pub.publish(Vector3(x=float(v[0]), y=float(v[1]), z=0.0))

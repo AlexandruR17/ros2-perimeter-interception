@@ -269,7 +269,8 @@ entrance.
   next to the door, the intruder walks into the cell; when the lidar no longer
   sees him the robot reports him DETAINED (/perimeter/custody) and goes back to
   patrol.
-- With `soldiers:=true` three soldiers walk their routes. A soldier who sees
+- With `soldiers:=true` three more soldiers walk their routes, besides the quick
+  reaction soldiers at their posts (`qrf:=true`). A soldier who sees
   the intruder (12 m, line of sight, inside the fence) stops and radios a spot
   report (position error about 1.5 m, 1 s radio delay, repeated every 4 s); the
   reports move the ALERT track, so the robot is sent where the intruder was
@@ -371,7 +372,7 @@ uses a discovery server, reports after 90 s whether every robot localized;
 log in `~/fob3_last.log`):
 
 ```bash
-~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh             # 3 interceptors + GIR-1
+~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh             # 3 interceptors + the posts
 ~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh rviz:=false # dashboard only
 ```
 
@@ -484,7 +485,7 @@ the hand-over. This is the default (`engagement:=contain`); the earlier
 behaviour is still available with `engagement:=capture`.
 
 ```bash
-# nominal: LUP-n blocks him, warns him, he stops, GIR-1 comes, the operator confirms (ACK)
+# nominal: LUP-n blocks him, warns him, he stops, a GIR comes, the operator confirms (ACK)
 ~/fob3_ws/src/ros2-perimeter-interception/scripts/run_sim.sh
 # he evades twice before stopping / he ignores the warnings and walks on
 .../run_sim.sh on_warning:=evade
@@ -519,7 +520,7 @@ the audit log).
 | 2. Block | within 6 m of a HOSTILE track it drives to the block point: 2 m in front of him on his shortest way to the objective, never closer than 1.5 m | `core/contain.py` `block_point`, `keep_distance` |
 | 3. Warn | in position (within 3 m, inside a 45° cone around his way) role WARN: loudspeaker warning every 2 s (ROBOT_WARNING alert); repositions when he steps out of the cone, backs off when closer than 1.5 m | `in_block_position` |
 | 4. Contact | stopped (below 0.3 m/s) or walking away from the objective for 2 s: role CONTACT, the UGV holds its place facing him | `ComplianceWatch` |
-| 5. Personnel | in WARN and CONTACT a PERSONNEL_REQUEST every 5 s (CRITICAL after 120 s without anybody on scene); the quick reaction soldier GIR-1 (`qrf:=true`, waiting at the detention building) or the closest free soldier responds | `soldier_controller` |
+| 5. Personnel | in WARN and CONTACT a PERSONNEL_REQUEST every 5 s (CRITICAL after 120 s without anybody on scene); the closest free quick reaction soldier (`qrf:=true`: GIR-1 by the detention building, GIR-2 by the command building, GIR-3 north of the hangar, GIR-4 on the southern road, GIR-5 between the barracks and the depot, each standing still at his post) or else the closest free soldier responds | `soldier_controller` |
 | 6. Hand-over | the soldier reports custody ON_SCENE within 2 m; the UGV raises HANDOVER_READY; on the operator's confirmation (`HANDOVER <id>`) the track is neutralized, the UGV goes back to patrol and the soldier escorts him to detention | allocator, dashboard ACK |
 
 Exceptions:
