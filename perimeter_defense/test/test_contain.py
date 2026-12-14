@@ -7,7 +7,7 @@ import pytest
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor,
                                             SearchMemory, block_point, in_block_position,
                                             keep_distance, moving_away_speed, path_length,
-                                            point_on_path, retreat_to, should_warn, walk_in_time)
+                                            point_on_path, retreat_to, should_warn)
 
 PATH = [(0.0, 0.0), (4.0, 0.0), (4.0, 10.0)]   # intruder at the origin, objective at (4, 10)
 
@@ -106,29 +106,21 @@ def test_path_length_of_the_way_to_the_objective():
     assert path_length([(0.0, 0.0)]) == 0.0
 
 
-def test_walk_in_time_counts_only_the_speed_towards_the_ugv():
-    # Straight at it, 5 m away at 1 m/s: 3.5 m to go before the minimum distance.
-    assert walk_in_time((5.0, 0.0), (0.0, 0.0), (1.0, 0.0), 1.5) == pytest.approx(3.5)
-    assert walk_in_time((5.0, 0.0), (0.0, 0.0), (-1.0, 0.0), 1.5) == math.inf   # away
-    assert walk_in_time((5.0, 0.0), (0.0, 0.0), (0.0, 1.0), 1.5) == math.inf    # across
-    assert walk_in_time((5.0, 0.0), (0.0, 0.0), (0.0, 0.0), 1.5) == math.inf    # stopped
-    assert walk_in_time((1.0, 0.0), (0.0, 0.0), (1.0, 0.0), 1.5) == 0.0         # already there
-
-
 def test_the_warning_waits_until_the_ugv_is_in_his_way():
-    # In its way, even at warning distance: he stops in front of the UGV, which then
+    # In the cone, even at warning distance: he stops in front of the UGV, which then
     # only has to close the gap along the same line.
-    assert should_warn(True, math.inf, 20.0, 3.0, 2.0)
+    assert should_warn(True, 4.4, 3.0, 20.0, 3.0, 2.0)
     # Beside him and in no hurry: drive into his way first. Warned here he would stop
     # with the UGV on his flank, and in a narrow place it cannot walk around him.
-    assert not should_warn(False, math.inf, 20.0, 3.0, 2.0)
-    # He is walking into the UGV: a man at arm's length cannot be blocked at all, so he
-    # is stopped before he gets there.
-    assert should_warn(False, 1.5, 20.0, 3.0, 2.0)
-    assert not should_warn(False, 6.0, 20.0, 3.0, 2.0)
+    assert not should_warn(False, 4.4, 3.0, 20.0, 3.0, 2.0)
+    # Right next to him: the loudspeaker reaches him from any side and there is no time
+    # left to reposition.
+    assert should_warn(False, 2.5, 3.0, 20.0, 3.0, 2.0)
     # He gets to the objective before the UGV gets in front of him: stop him where he is.
-    assert should_warn(False, math.inf, 4.0, 3.0, 2.0)
-    assert not should_warn(False, math.inf, 6.0, 3.0, 2.0)
+    assert should_warn(False, 4.4, 3.0, 4.0, 3.0, 2.0)
+    assert not should_warn(False, 4.4, 3.0, 6.0, 3.0, 2.0)
+    # Stopped (no speed): his time to the objective is infinite, nothing is lost by waiting.
+    assert not should_warn(False, 4.4, 3.0, math.inf, 3.0, 2.0)
 
 
 def test_a_ugv_that_came_too_close_pulls_back_far_enough_to_be_driven():

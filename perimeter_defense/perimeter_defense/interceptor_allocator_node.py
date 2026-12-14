@@ -140,8 +140,7 @@ from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense.core import roles
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor, SearchMemory,
                                             block_point, heading_point, in_block_position,
-                                            keep_distance, path_length, retreat_to, should_warn,
-                                            walk_in_time)
+                                            keep_distance, path_length, retreat_to, should_warn)
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec
@@ -690,10 +689,11 @@ class InterceptorAllocatorNode(Node):
             r.eta = 0.0
         his_speed = math.hypot(t.velocity.x, t.velocity.y)
         his_eta = path_length(path) / his_speed if his_speed > self.stop_speed else math.inf
-        walk_in = walk_in_time(me, him, (t.velocity.x, t.velocity.y), self.min_d)
-        if r.role == RoleAssignment.WARN and now - r.last_warn >= self.warn_period and \
-                should_warn(in_front, walk_in, his_eta, r.eta, self.warn_lead):
-            self.warn_intruder(r, t, him, now)
+        speak = should_warn(in_front, d, self.contact_d, his_eta, r.eta, self.warn_lead)
+        if r.role == RoleAssignment.WARN and speak and now - r.last_warn >= self.warn_period:
+            r.last_warn = now
+            self.raise_alert(Alert.TYPE_ROBOT_WARNING, Alert.SEVERITY_WARNING, r, t, him,
+                             f'{callsign(r.name)}: STOP! Restricted military area. Stay where you are.')
         self.request_personnel(r, t, now)
         self.check_handover(r, t, now)
         return True
@@ -1079,28 +1079,7 @@ class InterceptorAllocatorNode(Node):
         t = self.tracks.get(r.ref_id)
         if t is None or goal is None or self.capture_if_close(r, t):
             return
-        self.warn_if_walked_into(r, t)
         self.hold_position(r, goal, t)
-
-    def warn_intruder(self, r: RobotState, t: Track, him: XY, now: float) -> None:
-        r.last_warn = now
-        self.raise_alert(Alert.TYPE_ROBOT_WARNING, Alert.SEVERITY_WARNING, r, t, him,
-                         f'{callsign(r.name)}: STOP! Restricted military area. Stay where you are.')
-
-    def warn_if_walked_into(self, r: RobotState, t: Optional[Track]) -> None:
-        """The UGV guarding the objective waits on the way the intruder walks, so he can
-        reach it before anybody is sent to him, and a man at arm's length cannot be
-        blocked at all: the block asks for the minimum distance between them. It shouts
-        at him too, and he stops at a distance the engaged UGV can still work with."""
-        if t is None or not r.pose or t.state != Track.STATE_TRACKED \
-                or t.classification != Track.CLASS_HOSTILE:
-            return
-        me, him = r.pose[:2], (t.position.x, t.position.y)
-        now = self.now_s()
-        if math.dist(me, him) > self.warn_d or now - r.last_warn < self.warn_period:
-            return
-        if walk_in_time(me, him, (t.velocity.x, t.velocity.y), self.min_d) <= self.warn_lead:
-            self.warn_intruder(r, t, him, now)
 
     def flank(self, r: RobotState) -> None:
         self.set_role(r, RoleAssignment.FLANK if r.task == roles.FLANK else RoleAssignment.BLOCK, r.ref_id)
