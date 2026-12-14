@@ -212,7 +212,7 @@ class MultiTargetTracker:
         self.predict_to(t)
         best, best_d2 = None, self.p.gate_chi2
         for tr in self.tracks.values():
-            if tr.state in (NEUTRALIZED, TENTATIVE) or tr.classification == FRIEND:
+            if tr.state == NEUTRALIZED or tr.classification == FRIEND:
                 continue
             d2 = tr.kf.mahalanobis2(np.array(position), std)
             if d2 <= best_d2:
@@ -220,8 +220,12 @@ class MultiTargetTracker:
         if best is not None:
             # A lidar track is far more accurate than the report: the report
             # only confirms it. Pulling it towards a coarse position would make
-            # it grab the detections of another person nearby.
-            if best.state != TRACKED:
+            # it grab the detections of another person nearby. A tentative track
+            # is matched too, and not moved either: a report that arrives in the
+            # second before a person is confirmed used to start an alert track
+            # beside him, which nothing merged back once he was classified, and
+            # the mission then followed that one instead of him.
+            if best.state not in (TRACKED, TENTATIVE):
                 best.kf.update(np.array(position), std)
             if best.state == ALERT:
                 best.last_update = t

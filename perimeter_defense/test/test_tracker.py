@@ -191,6 +191,22 @@ def test_track_appearing_on_captured_person_is_merged_into_it():
     assert tr.tracks[tid].kf.position[0] > x + 0.8
 
 
+def test_a_report_on_a_person_just_detected_does_not_start_a_second_track():
+    """A soldier's sighting one second after the first detection is the same person.
+
+    It used to start an alert track beside him, because a tentative track was not
+    matched; nothing merged it back once he was classified, and the mission bound its
+    task to that one, which never became a hostile target."""
+    tr = MultiTargetTracker()
+    tr.update_detections([(10.0, 10.0)], 0.0)          # tentative: one hit
+    tid = tr.update_coarse((10.4, 10.2), 1.0, 0.1)     # the sighting, 0.4 m off
+    assert len(tr.tracks) == 1 and tid == next(iter(tr.tracks))
+    assert tr.tracks[tid].kf.position[0] == 10.0       # not pulled by the coarse report
+    for k in range(2, 12):
+        tr.update_detections([(10.0 + 0.05 * k, 10.0)], 0.1 * k)
+    assert [x.state for x in tr.published()] == [TRACKED]
+
+
 def test_somebody_walking_past_a_captured_person_keeps_his_own_track():
     """A second intruder passing the place of a hand-over stays visible.
 
