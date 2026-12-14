@@ -87,9 +87,11 @@ class MisiuneFOB3(Misiune):
     def configureaza(self):
         p = self.declare_parameter
         p('robots', ['lup2', 'lup3'])
-        p('viteza_presupusa', 0.8)        # m/s, floor of the walking speed the C2 assumes:
-                                          #   above what the intruders walk, so the margin the
-                                          #   decision works with is never optimistic
+        p('viteza_presupusa', 0.4)        # m/s, floor under the speed the tracker measures: a
+                                          #   track that is standing still would otherwise have an
+                                          #   endless margin. Low enough that the difference
+                                          #   between a slow and a hurried intruder, which is what
+                                          #   decides who is taken first, is not flattened away.
         p('viteza_planificare', 1.6)      # m/s, assumed UGV speed (the allocator uses the same)
         p('ocol', 1.3)                    # detour factor of the straight line, for the UGV estimate
         p('rotire_s', 2.0)                # s added to the UGV estimate for turning
@@ -98,8 +100,13 @@ class MisiuneFOB3(Misiune):
         p('penalizare_paza_s', 6.0)       # s added to the UGV that is guarding the objective
         p('vechime_max_s', 1.5)           # s, older data is not the current state
         p('asteptare_alarma_s', 40.0)     # s to wait for the first track of a mission
+        p('fereastra_decizie_s', 5.0)     # s the C2 waits, after the first track, for the other
+                                          #   incidents whose alarm has already passed: a choice
+                                          #   between incidents is only a choice if it sees them
         p('legare_m', 12.0)               # m, a new track this close to a breach belongs to its task
         p('reluare_s', 45.0)              # s to wait for a lost intruder to be seen again
+        p('reluare_m', 10.0)              # m, a new track this close to where the lost one
+                                          #   vanished is the same intruder, seen again
         p('pregatire_s', 180.0)           # s to bring both UGVs back to patrol
         self.robots = list(self.g('robots'))
         layout = load_layout()
@@ -119,6 +126,7 @@ class MisiuneFOB3(Misiune):
         self.adevar, self.t_adevar = {}, None     # truth of the emulator, evaluation only
         self.legat = {}                   # task id -> track id
         self.vazute = set()               # tracks already bound or seen
+        self.prima = {}                   # track -> position where it was first seen
         self.propunere = None             # the last proposal of a rule
         self.fara_estimare = 0
         self.drum = {}                    # robot -> metres driven, from the transponders
@@ -144,6 +152,13 @@ class MisiuneFOB3(Misiune):
     def on_tracks(self, m):
         self.tracks = {int(t.id): t for t in m.tracks}
         self.t_tracks = self.secunde()
+        for i, t in self.tracks.items():
+            # Where each track was first seen. A task is bound to its breach by this and
+            # not by where the track stands now: the second incident is often looked at
+            # only after the first one is over, and by then its intruder is far from the
+            # fence he came through.
+            self.prima.setdefault(i, (t.position.x, t.position.y))
+            self.ultima[i] = (t.position.x, t.position.y)   # and where it was seen last
 
     def on_role(self, m):
         self.roles[m.robot] = (m.role, int(m.track_id), self.secunde())
@@ -201,7 +216,7 @@ class MisiuneFOB3(Misiune):
         for i, t in sorted(self.amenintari_vii().items()):
             if i in legate or i in self.vazute:
                 continue
-            poz = (t.position.x, t.position.y)
+            poz = self.prima.get(i, (t.position.x, t.position.y))
             candidati = [(math.dist(poz, self.spawns.get(f'{s.get("bresa", "north")}_breach', poz)), s)
                          for s in libere if not self.legat.get(s['id'])]
             candidati = [c for c in candidati if c[0] <= self.g('legare_m')]
@@ -281,7 +296,16 @@ class MisiuneFOB3(Misiune):
         return out
 
     def situatie(self, ramase):
-        """Build the list of incidents the rules work on, waiting for the first track."""
+        """Build the list of incidents the rules work on, waiting for the first track.
+
+        Then, for at most fereastra_decizie_s, for the tracks of the other incidents
+        already reported or reported within that window: between two incidents reported
+        almost together the C2 must see both, otherwise every rule answers with the only
+        one it knows and the decision is no decision. The alarm of an incident is known
+        (it is the report that opened it); what is waited for is its track, which the
+        tracker confirms a second or two later. An incident reported later than the
+        window is not waited for.
+        """
         def exista():
             self.leaga_trackuri(ramase)
             vii = self.amenintari_vii()
@@ -289,6 +313,16 @@ class MisiuneFOB3(Misiune):
         if not exista():
             self.get_logger().info('astept prima amenintare urmarita ...')
             self.asteapta_conditie(exista, self.g('asteptare_alarma_s'))
+
+        def alarmate():
+            self.leaga_trackuri(ramase)
+            vii = self.amenintari_vii()
+            orizont = self.timp_misiune() + self.g('fereastra_decizie_s')
+            return all(self.legat.get(s['id']) in vii for s in ramase
+                       if float(s.get('alarma_s', 0.0)) <= orizont)
+        if len(ramase) > 1 and not alarmate():
+            self.get_logger().info('astept si celelalte incidente deja alarmate ...')
+            self.asteapta_conditie(alarmate, self.g('fereastra_decizie_s'))
         self.campuri = {}                 # the UGVs and the intruders have moved
         vii = self.amenintari_vii()
         lista = []
@@ -357,6 +391,7 @@ class MisiuneFOB3(Misiune):
     # -- the mission ----------------------------------------------------------
     def pregateste_misiunea(self):
         self.legat, self.vazute, self.propunere = {}, set(), None
+        self.prima, self.ultima = {}, {}
         self.fara_estimare, self.drum = 0, {}
         self.adevar, self.t_adevar = {}, None
         self.tasking_pub.publish(String(data='CLEAR'))
@@ -407,11 +442,29 @@ class MisiuneFOB3(Misiune):
         rand = self.ruleaza_pas(self.predare, s)
         return rand['confirmat'] == 'da', rand['motiv']
 
+    def inchide_incidentul(self, s):
+        """Close a task's track towards the fleet, when the mission gives the incident up.
+
+        Otherwise the intruder stays a live threat: the UGVs keep standing in front of
+        him or searching for him, and the next incident finds the objective unguarded
+        and no robot free. In the exercise an abandoned incident counts as lost, which
+        the evaluation reads from the emulator, not from here."""
+        i = self.legat.get(s['id']) or s.get('track')
+        if not i:
+            return
+        self.tasking_pub.publish(String(data='CLEAR'))
+        if (self.tracks.get(i) or Track(state=Track.STATE_NEUTRALIZED)).state in THREAT:
+            self.neutralize_pub.publish(UInt32(data=int(i)))
+        self.ack_pub.publish(String(data=f'CLOSE {int(i)}'))
+
     def trateaza_esec(self, s, motiv):
         m = (motiv or '').lower()
         if 'radio' in m or 'link' in m or 'safe state' in m:
             return 'opreste'              # the fleet is not whole: stop in the safe state
-        if 'depot' in m or 'obiectiv' in m:
+        if 'at the depot' in m or 'la obiectiv' in m:
+            # Matched on the whole phrase: a loss is reported with "depot guarded: yes",
+            # and that is the opposite of the objective being compromised.
+            self.inchide_incidentul(s)
             return 'renunta'              # he reached the depot: the incident is lost
         if 'lost' in m or 'pierdut' in m:
             # Recovery: the UGV searches his last position, the mission waits for him to
@@ -422,14 +475,31 @@ class MisiuneFOB3(Misiune):
             if vechi:
                 self.ack_pub.publish(String(data=f'CLOSE {vechi}'))
             s['track'] = 0
+            ultima = self.ultima.get(vechi)
 
             def vazut():
+                # He comes back where he hid, in the middle of the base, not at his breach:
+                # the new track next to the last known position of the old one is him.
+                if ultima is not None:
+                    legate = set(self.legat.values())
+                    for i, t in sorted(self.amenintari_vii().items()):
+                        # The old id too: a track that comes back before the tracker drops
+                        # it keeps its number, and then nobody new appears to look for.
+                        if i in legate or t.state != Track.STATE_TRACKED:
+                            continue
+                        if math.dist((t.position.x, t.position.y), ultima) <= self.g('reluare_m'):
+                            self.legat[s['id']] = i
+                            self.vazute.add(i)
+                            self.get_logger().info(f'{s["id"]} vazut din nou -> track T{i}')
+                            return True
                 self.leaga_trackuri([s])
                 return bool(self.legat.get(s['id']))
             if self.asteapta_conditie(vazut, self.g('reluare_s')):
                 return 'reincearca'
             self.get_logger().warn(f'{s["id"]} nu a mai fost vazut in {self.g("reluare_s"):.0f} s')
+            self.inchide_incidentul(s)
             return 'renunta'
+        self.inchide_incidentul(s)
         return 'renunta'
 
     def stare_sigura(self, motiv):

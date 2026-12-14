@@ -25,7 +25,7 @@ The P1 contract of step 5, as code:
                  decision chose. The allocator then assigns the roles and sends
                  the Nav2 goals (/lupN/navigate_to_pose), recomputed every 0.3 s.
                  On the way: ends on target lost, intruder at the depot, radio
-                 link lost, or the maximum time (2 x ETA, at most 60 s)
+                 link lost, or the maximum time (2 x ETA, 25 to 60 s)
   verifica()     own check, on the TRUE positions (Gazebo ground truth for the
                  UGVs, script position for the intruder; never used by the
                  decision nodes): the UGV is within 3 m of the intruder, inside the
@@ -86,7 +86,10 @@ class Pas(PasMasurat):
         p('depozit_alerta_m', 2.0)        # intruder this close to the depot entrance: objective compromised
         p('viteza_intrus', 1.3)           # m/s, walking speed of the scripted intruder (emulator walk_speed)
         p('timp_max_s', 60.0)             # upper bound of the maximum time
-        p('timp_min_s', 15.0)             # lower bound (the ETA of a nearby UGV is a few seconds)
+        p('timp_min_s', 25.0)             # lower bound: the ETA of a nearby UGV is a few seconds, and
+                                          #   the block point is on the way the intruder is predicted
+                                          #   to walk -- one who takes the long way round the east
+                                          #   makes the UGV reposition once his real path is seen
         p('vechime_max_s', 1.0)           # s, older data is not the current state
         p('asteptare_tinta_s', 20.0)      # precondition: wait this long for a hostile target
         p('asteptare_alocare_s', 15.0)    # request: a UGV must be engaged within this time. The
