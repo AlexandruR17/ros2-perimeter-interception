@@ -1,7 +1,8 @@
 # SAII4.0 · P3 · KITUL NAV2 · SETĂRILE PROIECTULUI. Singurul fișier de configurare pe care îl modificați.
 # Proiect: interceptarea autonomă a amenințărilor fizice (baza fictivă FOB-3).
-# Secțiunile până la „P3 · misiunea" sunt cele din P2, cu două adăugiri: GIR-1 pornește
-# (qrf:=true), pentru pasul de predare, iar emulatorul publică mai mulți intruși.
+# Secțiunile până la „P3 · misiunea" sunt cele din P2, cu două adăugiri: personalul de la
+# sol pornește (soldiers:=true), pentru pasul de predare, iar emulatorul publică mai mulți
+# intruși.
 
 # --- identificare ---------------------------------------------------------------
 NUME="Rizea_Marian_Alexandru"
@@ -34,15 +35,18 @@ export GZ_IP=127.0.0.1                # transportul Gazebo pe loopback (ca în l
 
 # --- MOD=gazebo -----------------------------------------------------------------
 # Doi UGV (LUP-2 pe ruta de est, LUP-3 în centru, lângă depozit), Nav2 + AMCL pentru fiecare,
-# urmărirea, IFF și alocarea (modul contain), canalul radio simulat, plus soldatul GIR-1
-# (qrf:=true) care preia intrusul. perception:=emulated: fără actorii intrușilor și fără
+# urmărirea, IFF și alocarea (modul contain), canalul radio simulat, plus personalul de la sol
+# (soldiers:=true): GIR-1, grupa de intervenție de lângă clădirea de detenție, și trei militari
+# în patrulare, SLD-1...SLD-3. La o misiune cu mai multe incidente un singur militar nu ajunge:
+# cât timp GIR-1 escortează primul intrus la detenție, la al doilea incident răspunde cel mai
+# apropiat militar liber. perception:=emulated: fără actorii intrușilor și fără
 # senzorul de gard / detectorul lidar; detecțiile vin de la noduri/emulator.py.
 # handover_confirm:=operator: predarea se face numai după confirmare pe /c2/ack; în misiune,
 # confirmarea o dă pasul de predare, în numele operatorului (vezi CITESTE.md, secțiunea 5).
-# emulated_intruders: numele intrușilor emulați, ca soldatul GIR-1 să îi poată vedea.
+# emulated_intruders: numele intrușilor emulați, ca militarii să îi poată vedea.
 # Fereastra Gazebo: HEADLESS=false ./1_mediu.sh   (implicit fără; totul se vede în RViz)
 LANSARE="ros2 launch perimeter_defense_bringup m2_track.launch.py robots:=lup2,lup3 perception:=emulated \
-qrf:=true handover_confirm:=operator emulated_intruders:=I1,I2,I3 dashboard:=false quality:=low \
+soldiers:=true handover_confirm:=operator emulated_intruders:=I1,I2,I3 dashboard:=false quality:=low \
 headless:=\${HEADLESS:-true} discovery_server:=$SERVER_DESCOPERIRE discovery_port:=$PORT_DESCOPERIRE"
 
 # --- nodurile voastre -----------------------------------------------------------
@@ -54,11 +58,16 @@ ESEC_DUPA_S=6.5                        # 3_esec.sh: intrusul se ascunde la 6,5 s
 # --- P3 · misiunea -------------------------------------------------------------
 MISIUNE="noduri/misiune.py"            # misiunea: înlănțuie pașii, decizia, eșecul de la mijloc
 SCENARII="date/scenarii.json"          # incidentele fiecărei misiuni (aceleași la referință și inteligent)
-ESEC_MISIUNE_DUPA_S=60.0               # 5_esec_misiune.sh: intrusul urmărit se ascunde la 60 s de la
-                                       # începutul misiunii, adică la a doua sarcină, nu la prima
+ESEC_MISIUNE_DUPA_S=22.0               # 5_esec_misiune.sh: intrusul urmărit se ascunde la 22 s de la
+                                       # începutul misiunii, adică în timpul celei de-a doua sarcini
+                                       # (prima se încheie pe la 15-20 s), nu la prima
 PARAMETRI_MISIUNE=""                   # ex.: "-p orizont_s:=35.0"
-METRICA="contact_mediu_s"              # 6_compara.sh: secundele medii de la alarmă la contact
-SENS_METRICA="min"                     # mai mic = mai bine (criteriul din P1: contact sub 20 s)
+# 6_compara.sh: marja minimă a misiunii, adică secundele care îi mai rămăseseră până la depozit
+# celui oprit cel mai târziu (din adevărul emulatorului). Asta măsoară decizia: ordinea a două
+# incidente aproape simultane nu schimbă media secundelor până la contact, dar schimbă cât de
+# aproape de obiectiv a ajuns cel urgent. În CSV sunt și contact_mediu_s și contact_max_s.
+METRICA="marja_min_s"
+SENS_METRICA="max"                     # mai mare = mai bine (nimeni nu ajunge aproape de depozit)
 # Decizia NU se setează aici: ./4_misiune.sh rulează regula de referință; DECIZIE=inteligent ./4_misiune.sh 3
 
 # --- dependențe -----------------------------------------------------------------
