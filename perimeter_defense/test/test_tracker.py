@@ -189,3 +189,22 @@ def test_track_appearing_on_captured_person_is_merged_into_it():
     assert [x.id for x in tr.published()] == [tid]
     assert tr.tracks[tid].state == NEUTRALIZED
     assert tr.tracks[tid].kf.position[0] > x + 0.8
+
+
+def test_somebody_walking_past_a_captured_person_keeps_his_own_track():
+    """A second intruder passing the place of a hand-over stays visible.
+
+    The captured track must not take his detections: it used to follow him and
+    the fleet then saw a neutralized person, nobody to intercept."""
+    tr = MultiTargetTracker()
+    t = walk(tr, (0.0, 0.0), (1.0, 0.0), 0.0, 10)
+    tid = tr.published()[0].id
+    tr.neutralize(tid, t)
+    x = tr.tracks[tid].kf.position[0]
+    # The captured person is not detected any more (he is behind the soldier);
+    # another one walks past, 2.5 m away, which is inside max_assoc_distance.
+    for k in range(1, 25):
+        tr.update_detections([(x + 2.5, 0.2 * k)], t + 0.1 * k)
+    live = [x for x in tr.published() if x.state == TRACKED]
+    assert len(live) == 1 and live[0].id != tid
+    assert abs(tr.tracks[tid].kf.position[0] - x) < 0.3

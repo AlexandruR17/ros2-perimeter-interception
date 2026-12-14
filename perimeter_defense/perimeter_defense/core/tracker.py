@@ -191,7 +191,13 @@ class MultiTargetTracker:
 
     def _cost(self, tr: Track, z: XY) -> float:
         px, py = tr.kf.position
-        if math.hypot(z[0] - px, z[1] - py) > self.p.max_assoc_distance:
+        # A captured person is led away: his detections stay on him, scan after
+        # scan. So a neutralized track takes only a detection right on it, and
+        # never one of somebody walking past the place of the hand-over: that
+        # person would lose his own track and the fleet would stop seeing him.
+        limit = self.p.captured_merge_distance if tr.state == NEUTRALIZED \
+            else self.p.max_assoc_distance
+        if math.hypot(z[0] - px, z[1] - py) > limit:
             return math.inf
         return tr.kf.mahalanobis2(np.array(z), self.p.meas_std)
 
