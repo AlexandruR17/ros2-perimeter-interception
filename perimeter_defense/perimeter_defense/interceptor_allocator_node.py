@@ -139,9 +139,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense.core import roles
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor, SearchMemory,
-                                            back_off_first, block_point, heading_point,
-                                            in_block_position, keep_distance, path_length,
-                                            should_warn)
+                                            block_point, heading_point, in_block_position,
+                                            keep_distance, path_length, retreat_to, should_warn)
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec
@@ -248,6 +247,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('contact_distance', 3.0)     # m, in front of him within this: in contact
         self.declare_parameter('warn_distance', 4.5)        # m, the warning reaches him from this far
         self.declare_parameter('warn_lead', 2.0)            # s, warn from the flank only this close to losing him
+        self.declare_parameter('goal_tolerance', 0.35)      # m, Nav2 xy_goal_tolerance: a shorter move is a no-op
         self.declare_parameter('min_distance', 1.5)         # m, never closer to the intruder
         self.declare_parameter('block_standoff', 2.0)       # m in front of him on his way to the objective
         self.declare_parameter('block_cone_deg', 45.0)      # half angle of the blocking cone
@@ -320,6 +320,7 @@ class InterceptorAllocatorNode(Node):
         self.contact_d = float(gp('contact_distance'))
         self.warn_d = float(gp('warn_distance'))
         self.warn_lead = float(gp('warn_lead'))
+        self.goal_tol = float(gp('goal_tolerance'))
         self.stop_speed = float(gp('stop_speed'))
         self.min_d = float(gp('min_distance'))
         self.block_standoff = float(gp('block_standoff'))
@@ -674,10 +675,11 @@ class InterceptorAllocatorNode(Node):
             r.speed_pub.publish(SpeedLimit(percentage=False, speed_limit=self.contact_speed if slow else 0.0))
         cap = self.contact_speed if slow else 0.0
         self.set_role(r, RoleAssignment.CONTACT if complied else RoleAssignment.WARN, t.id)
-        if back_off_first(d, self.min_d, positioned, complied):
-            # Too close, and either in front of him already or with him still walking:
-            # back off on the same bearing, never across his way.
-            back = self.clamp_inside(*keep_distance(me, him, self.min_d + 0.3))
+        if d < self.min_d:
+            # Too close: back off on the same bearing, never across his way, far enough
+            # that the navigation really drives it there (core/contain.py, retreat_to).
+            back = self.clamp_inside(*keep_distance(me, him, retreat_to(positioned, self.min_d,
+                                                                       self.contact_d, self.goal_tol)))
             self.send_goal(r, back, math.atan2(him[1] - back[1], him[0] - back[0]), speed=cap)
         elif not positioned:
             # he stepped out of the cone: reposition

@@ -11,7 +11,7 @@ that they can be tested with pytest:
   objective;
 - should_warn: whether the loudspeaker may start now, or the UGV has to
   drive into his way first;
-- back_off_first: too close to him, whether to back straight off or to walk
+- retreat_to: how far a UGV that came too close pulls back before it walks
   round to the block point;
 - in_block_position: the UGV is in front of the intruder (within
   contact_distance and inside the cone around the intruder's way);
@@ -89,21 +89,21 @@ def should_warn(in_front: bool, distance: float, contact_distance: float,
     return intruder_eta_s <= block_eta_s + lead_s
 
 
-def back_off_first(distance: float, min_distance: float, positioned: bool,
-                   complied: bool) -> bool:
-    """Whether a UGV closer than min_distance has to back straight off, instead
-    of driving round to the block point.
+def retreat_to(positioned: bool, min_distance: float, contact_distance: float,
+               goal_tolerance: float = 0.35) -> float:
+    """How far from the intruder a UGV that came closer than min_distance has to
+    pull back, on the bearing it came from.
 
-    Backing off on the bearing it came from keeps the UGV where it already is,
-    only farther: right for a person still walking, whose way it must not cross,
-    and right when it is already in front of him. But a man who hid and
-    reappeared beside the UGV leaves it inside min_distance and out of his way,
-    and backing off there never takes the block position. While he stands still
-    there is nobody to cross, so the UGV walks round him instead.
+    In front of him it only steps back to min_distance and keeps the block. Out of
+    his way (he hid and reappeared beside it, or he walked into the UGV that was
+    guarding the objective) it has to walk round him afterwards, and for that it
+    first needs room: pulling back by a few centimetres is a goal the navigation
+    counts as already reached (goal_tolerance) and the robot stays where it is,
+    beside him, until the task times out. It backs off to contact_distance, which
+    is a drive of its own, and takes the block point from there.
     """
-    if distance >= min_distance:
-        return False
-    return positioned or not complied
+    room = min_distance + 0.3 if positioned else contact_distance
+    return max(room, min_distance + goal_tolerance + 0.1)
 
 
 def heading_point(path: Sequence[XY], look_ahead: float) -> XY:

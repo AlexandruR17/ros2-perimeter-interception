@@ -5,9 +5,9 @@ import math
 import pytest
 
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor,
-                                            SearchMemory, back_off_first, block_point, in_block_position,
+                                            SearchMemory, block_point, in_block_position,
                                             keep_distance, moving_away_speed, path_length,
-                                            point_on_path, should_warn)
+                                            point_on_path, retreat_to, should_warn)
 
 PATH = [(0.0, 0.0), (4.0, 0.0), (4.0, 10.0)]   # intruder at the origin, objective at (4, 10)
 
@@ -123,13 +123,14 @@ def test_the_warning_waits_until_the_ugv_is_in_his_way():
     assert not should_warn(False, 4.4, 3.0, math.inf, 3.0, 2.0)
 
 
-def test_too_close_beside_a_man_who_stands_still_the_ugv_walks_round_him():
-    # He hid and reappeared next to the UGV: 1.43 m away, not in its way, standing
-    # still. Backing off on that bearing leaves it beside him for good.
-    assert not back_off_first(1.43, 1.5, positioned=False, complied=True)
-    # In front of him already, only too close: back straight off.
-    assert back_off_first(1.43, 1.5, positioned=True, complied=True)
-    # He is still walking: do not cross his way, back off and reposition from farther.
-    assert back_off_first(1.43, 1.5, positioned=False, complied=False)
-    # Far enough: the question does not arise.
-    assert not back_off_first(2.0, 1.5, positioned=False, complied=True)
+def test_a_ugv_that_came_too_close_pulls_back_far_enough_to_be_driven():
+    # Beside him, out of his way: it has to walk round him, and for that it needs room.
+    # 1.43 m from him, backing off to 1.8 m is a 0.37 m goal, inside the navigation
+    # tolerance: the robot would stand still there until the task times out.
+    assert retreat_to(positioned=False, min_distance=1.5, contact_distance=3.0) == 3.0
+    # In front of him: the block is taken, it steps back just clear of the minimum
+    # distance, still within contact distance, so it keeps the block position.
+    assert retreat_to(positioned=True, min_distance=1.5, contact_distance=3.0) == pytest.approx(1.95)
+    # Never a move the navigation would call already reached, whatever the tolerance is.
+    assert retreat_to(positioned=True, min_distance=1.5, contact_distance=3.0,
+                      goal_tolerance=1.0) == pytest.approx(2.6)
