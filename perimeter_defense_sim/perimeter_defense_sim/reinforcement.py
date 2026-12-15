@@ -33,6 +33,54 @@ ADVANCE = 'advance'       # the soldiers walk to their places
 DONE = 'done'             # every breach that was found is sealed
 
 
+class Walker:
+    """Somebody on foot or on wheels, following a few waypoints at a given speed."""
+
+    def __init__(self, name: str, position: XY, speed: float) -> None:
+        self.name = name
+        self.position = position
+        self.speed = speed
+        self.path: List[XY] = []
+        self.heading = 0.0
+        self.job = ''                      # what he is doing, for the overlay
+
+    def send(self, path: List[XY]) -> None:
+        self.path = list(path)
+
+    @property
+    def goal(self) -> Optional[XY]:
+        return self.path[-1] if self.path else None
+
+    def arrived(self, tol: float) -> bool:
+        return not self.path or (len(self.path) == 1
+                                 and math.dist(self.position, self.path[0]) <= tol)
+
+    def step(self, dt: float) -> None:
+        """Walks dt seconds along the waypoints left, dropping each as it is reached."""
+        left = self.speed * dt
+        while self.path and left > 1e-9:
+            dx = self.path[0][0] - self.position[0]
+            dy = self.path[0][1] - self.position[1]
+            d = math.hypot(dx, dy)
+            if d < 1e-6:
+                if len(self.path) > 1:
+                    self.path.pop(0)
+                    continue
+                return
+            self.heading = math.atan2(dy, dx)
+            if left >= d:
+                self.position = self.path[0]
+                left -= d
+                if len(self.path) > 1:
+                    self.path.pop(0)
+                else:
+                    return
+            else:
+                self.position = (self.position[0] + dx / d * left,
+                                 self.position[1] + dy / d * left)
+                return
+
+
 def loop_length(fence_min: XY, fence_max: XY, standoff: float) -> float:
     """Length of the walk around the outside of the fence, at standoff from it."""
     w = (fence_max[0] - fence_min[0]) + 2.0 * standoff

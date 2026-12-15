@@ -2,7 +2,7 @@
 
 import math
 
-from perimeter_defense_sim.reinforcement import (breach_outside, line_abreast, loop_coordinate,
+from perimeter_defense_sim.reinforcement import (Walker, breach_outside, line_abreast, loop_coordinate,
                                                  loop_length, loop_point, outside_fence,
                                                  route_progress, route_speed, scout_search,
                                                  sealed_breaches)
@@ -81,3 +81,23 @@ def test_a_breach_counts_as_sealed_only_after_it_was_held_long_enough():
     assert sealed_breaches(held, 120.0, seal_s=20.0) == ['north']
     assert sealed_breaches(held, 140.0, seal_s=20.0) == ['north', 'west']
     assert sealed_breaches({}, 140.0, seal_s=20.0) == []
+
+
+def test_walker_follows_its_waypoints_and_stops_on_the_last():
+    """A soldier walks through the gate first and only then towards his place."""
+    w = Walker('INT-1', (20.0, -1.5), 2.0)
+    w.send([(20.0, 1.5), (20.0, 3.5), (26.0, 3.5)])
+    for _ in range(10):                      # 10 x 0.5 s x 2 m/s = 10 m, the route is 11 m
+        w.step(0.5)
+    assert w.position[0] < 26.0 and abs(w.position[1] - 3.5) < 1e-6
+    for _ in range(10):
+        w.step(0.5)
+    assert w.position == (26.0, 3.5)         # he stops on the last one, he does not drift on
+    assert w.arrived(0.1)
+
+
+def test_walker_with_nowhere_to_go_stays_where_he_is():
+    w = Walker('INT-2', (5.0, 5.0), 1.4)
+    w.step(1.0)
+    assert w.position == (5.0, 5.0)
+    assert w.goal is None and w.arrived(0.1)

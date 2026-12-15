@@ -1,0 +1,18 @@
+# Reinforcement team called in from outside the base (reinforcement_node.py).
+# Off by default: the measured runs of the exercise must stay as they were measured,
+# and a sealed breach changes the scenario itself. Start it with reinforcement:=true.
+/**:
+  ros__parameters:
+    enabled: false
+    van_arrival_s: 30.0      # s from the alarm until the van stops in front of the gate
+    team_size: 3             # soldiers in the van
+    team_spacing: 1.2        # m between two of them in the line
+    team_speed: 1.4          # m/s on foot
+    scout_speed: 1.8         # m/s, the two scouting robots on the track outside the fence
+    scout_standoff: 1.0      # m outside the fence, where the scouts drive
+    guard_standoff: 1.5      # m inside the fence, where a soldier holds a breach
+    seal_s: 20.0             # s of holding a breach before it counts as sealed
+    arrive_m: 0.6            # m, close enough to count as arrived
+    siren_period_s: 1.0      # s, the flash of the marker and the repeat of the sound
+    siren_sound: ''          # path of a wav file; empty means no sound, only topic and marker
+    report_period_s: 5.0     # s between two reports about the same intruder outside the fence

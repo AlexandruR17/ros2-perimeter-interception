@@ -138,6 +138,15 @@ def _launch(context, *args, **kwargs):
     if radio:
         actions.append(Node(package='perimeter_defense_sim', executable='radio_channel', name='radio_channel',
                             parameters=[{'use_sim_time': True, 'robots': robots}], output='screen'))
+    if g('reinforcement').lower() == 'true':
+        # The team that comes from outside the base once an intruder is confirmed inside it.
+        # Off by default: it changes nothing the exercise measures, so turn it on to see it.
+        reinforcement_params = os.path.join(
+            get_package_share_directory('perimeter_defense_sim'), 'config', 'reinforcement.yaml')
+        actions.append(Node(package='perimeter_defense_sim', executable='reinforcement',
+                            name='reinforcement', output='screen',
+                            parameters=[reinforcement_params, {'use_sim_time': True,
+                                                               'enabled': True}]))
     if not contain:
         actions.append(LogInfo(msg='engagement:=capture: the UGVs capture and escort (earlier behaviour)'))
     if g('dashboard').lower() == 'true':
@@ -209,6 +218,9 @@ def generate_launch_description() -> LaunchDescription:
                               description='intruder reaction to a UGV warning: stop, evade or ignore'),
         DeclareLaunchArgument('handover_confirm', default_value='operator',
                               description='operator (dashboard ACK or /c2/ack) or auto'),
+        DeclareLaunchArgument('reinforcement', default_value='false',
+                              description='the reinforcement team from outside the base: siren, '
+                                          'van, soldiers and two scouting robots'),
         DeclareLaunchArgument('radio', default_value='true',
                               description='simulated radio C2 <-> UGVs (jamming on /sim/radio_jam, '
                                           'safe state on board)'),

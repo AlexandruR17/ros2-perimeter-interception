@@ -1,3 +1,5 @@
+from glob import glob
+
 from setuptools import find_packages, setup
 
 package_name = 'perimeter_defense_sim'
@@ -6,6 +8,7 @@ package_name = 'perimeter_defense_sim'
 data_files = [
     ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
     ('share/' + package_name, ['package.xml']),
+    ('share/' + package_name + '/config', glob('config/*.yaml')),
 ]
 
 setup(
@@ -27,6 +30,7 @@ setup(
             'truth_markers = perimeter_defense_sim.truth_markers_node:main',
             'soldier_controller = perimeter_defense_sim.soldier_controller_node:main',
             'radio_channel = perimeter_defense_sim.radio_channel_node:main',
+            'reinforcement = perimeter_defense_sim.reinforcement_node:main',
         ],
     },
 )
