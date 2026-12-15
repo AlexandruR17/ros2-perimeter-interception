@@ -362,6 +362,81 @@ def lighting(layout: BaseLayout, night: bool, shadows: bool = True) -> str:
     return ''.join(parts)
 
 
+def decor_model(layout: BaseLayout) -> str:
+    """Everything that makes the base look lived in, and nothing that can change a measurement.
+
+    Light masts, a guard hut and barriers at the gate, a motor pool outside the wire, an
+    antenna over the command post, fuel tanks by the workshop, markings on the access road.
+    Every piece of it is a visual with the same visibility flag as the chain-link panels, so
+    the robot lidars look straight through it, and not one of them has a collision. It is
+    therefore invisible to the occupancy map, to the costmaps, to the planners and to the
+    physics: the exercise measures exactly what it measured before this was added.
+    """
+    (x0, y0), (x1, y1) = layout.fence_min, layout.fence_max
+    see = f'<visibility_flags>{FENCE_MESH_VISIBILITY_FLAG}</visibility_flags>'
+    grey, dark = '0.62 0.62 0.60 1', '0.22 0.23 0.24 1'
+    olive, white = '0.30 0.33 0.24 1', '0.88 0.88 0.85 1'
+    rust, glass = '0.45 0.33 0.22 1', '0.35 0.45 0.52 1'
+    out: List[str] = []
+
+    def box(name, x, y, z, sx, sy, sz, colour, yaw=0.0):
+        out.append(f'<visual name="{name}"><pose>{x:.3f} {y:.3f} {z:.3f} 0 0 {yaw:.4f}</pose>'
+                   f'<geometry><box><size>{sx:.3f} {sy:.3f} {sz:.3f}</size></box></geometry>'
+                   f'{_material(None, colour)}{see}</visual>')
+
+    def cyl(name, x, y, z, r, h, colour, pitch=0.0, yaw=0.0):
+        out.append(f'<visual name="{name}"><pose>{x:.3f} {y:.3f} {z:.3f} 0 {pitch:.4f} {yaw:.4f}'
+                   f'</pose><geometry><cylinder><radius>{r:.3f}</radius><length>{h:.3f}</length>'
+                   f'</cylinder></geometry>{_material(None, colour)}{see}</visual>')
+
+    # Light masts just inside the wire: the four corners and the middle of each side.
+    mx, my, inset, mast_h = (x0 + x1) / 2.0, (y0 + y1) / 2.0, 1.1, 6.5
+    for k, (px, py) in enumerate([(x0 + inset, y0 + inset), (x1 - inset, y0 + inset),
+                                  (x0 + inset, y1 - inset), (x1 - inset, y1 - inset),
+                                  (mx, y0 + inset), (mx, y1 - inset),
+                                  (x0 + inset, my), (x1 - inset, my)]):
+        cyl(f'mast{k}', px, py, mast_h / 2.0, 0.09, mast_h, grey)
+        box(f'lamp{k}', px, py, mast_h + 0.12, 0.7, 0.3, 0.2, dark)
+
+    # The gate: a guard hut on the road side and concrete barriers along the approach.
+    gate = layout.surroundings.get('main_gate') or {}
+    gx = (float(gate.get('from', 18.5)) + float(gate.get('to', 21.5))) / 2.0
+    box('hut', gx + 3.4, y0 - 2.2, 1.3, 2.4, 2.6, 2.6, '0.52 0.50 0.42 1')
+    box('hut_roof', gx + 3.4, y0 - 2.2, 2.72, 2.9, 3.1, 0.14, dark)
+    box('hut_window', gx + 2.18, y0 - 2.2, 1.7, 0.06, 1.4, 0.9, glass)
+    box('barrier_pole', gx, y0 - 3.4, 1.15, 5.0, 0.16, 0.16, '0.85 0.12 0.12 1')
+    for k in range(6):
+        side = 1.0 if k % 2 == 0 else -1.0
+        box(f'jersey{k}', gx + side * 2.6, y0 - 5.0 - 2.2 * (k // 2), 0.45, 0.8, 1.8, 0.9, grey)
+
+    # A motor pool outside the wire, east of the access road: three parked trucks.
+    for k in range(3):
+        tx, ty = gx + 9.0 + 3.2 * k, y0 - 7.5
+        box(f'truck{k}', tx, ty, 1.45, 2.3, 5.2, 1.9, olive, yaw=0.0)
+        box(f'truck{k}_cab', tx, ty + 3.1, 1.25, 2.2, 1.6, 1.5, olive)
+        for w, (wx, wy) in enumerate(((-1.05, 1.9), (1.05, 1.9), (-1.05, -1.9), (1.05, -1.9))):
+            cyl(f'truck{k}_w{w}', tx + wx, ty + wy, 0.45, 0.45, 0.3, dark, pitch=0.0, yaw=0.0)
+
+    # The command post wears the antenna, the workshop keeps the fuel.
+    for b in layout.buildings:
+        if b.name == 'command':
+            cx, cy = b.center
+            cyl('antenna', cx, cy + 1.2, b.height + 3.0, 0.07, 6.0, grey)
+            for k, z in enumerate((2.2, 3.4, 4.6)):
+                box(f'antenna_bar{k}', cx, cy + 1.2, b.height + z, 0.06, 1.6 - 0.3 * k, 0.06, grey)
+            cyl('dish', cx + 1.4, cy, b.height + 1.1, 0.75, 0.12, white, pitch=1.0)
+        if b.name == 'workshop':
+            for k in range(2):
+                cyl(f'tank{k}', b.min[0] + 1.6 + 2.4 * k, b.max[1] + 1.1, 0.9, 0.9, 2.6, rust,
+                    pitch=1.5708, yaw=0.0)
+
+    # Dashes down the middle of the access road, as on any approach to a gate.
+    for k in range(9):
+        box(f"dash{k}", gx, y0 - 4.0 - 3.0 * k, 0.02, 0.18, 1.4, 0.02, white)
+    return ('<model name="fob3_decor"><static>true</static><link name="decor">'
+            + ''.join(out) + '</link></model>')
+
+
 def world_sdf(layout: BaseLayout, night: bool = False, name: str = 'fob3', lite: bool = False) -> str:
     """World SDF. lite drops shadows and the decorative tree rows outside the
     fence (more than half of the visuals) for laptops with integrated or
@@ -370,6 +445,7 @@ def world_sdf(layout: BaseLayout, night: bool = False, name: str = 'fob3', lite:
     models += [building_model(b) for b in layout.buildings]
     models += [prop_model(p) for p in layout.props]
     models += [breach_sensor_model(layout, br) for br in layout.breaches]
+    models.append(decor_model(layout))
     trees = '' if lite else windbreak_model(layout)
     if trees:
         models.append(trees)

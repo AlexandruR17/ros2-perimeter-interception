@@ -50,3 +50,17 @@ def test_fence_mesh_hidden_from_lidar():
     # The robot lidar mask must exclude exactly that bit.
     mask = 4294967293
     assert mask & FENCE_MESH_VISIBILITY_FLAG == 0
+
+
+def test_decor_is_scenery_only():
+    """The decor must be visible to the eye and invisible to the sensors."""
+    layout = load_layout(ZONES)
+    decor = [m for m in ET.fromstring(world_sdf(layout)).iter('model') if m.get('name') == 'fob3_decor']
+    assert len(decor) == 1
+    visuals = list(decor[0].iter('visual'))
+    assert len(visuals) >= 40
+    assert not list(decor[0].iter('collision'))
+    for visual in visuals:
+        flags = visual.find('visibility_flags')
+        assert flags is not None, visual.get('name')
+        assert int(flags.text, 16) == FENCE_MESH_VISIBILITY_FLAG
