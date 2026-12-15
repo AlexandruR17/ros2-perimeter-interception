@@ -22,6 +22,12 @@ from typing import List, Tuple
 
 XY = Tuple[float, float]
 
+# Visual meshes, installed by perimeter_defense_world (models/fob3_vehicles). They are
+# the pickup and the pioneer3at of the Gazebo model database; see the THIRD_PARTY.md
+# next to them for the attribution. Only the visuals come from there: the collisions,
+# the masses and the drive parameters below are the project's own.
+MESHES = 'model://fob3_vehicles/meshes'
+
 
 def _box_inertia(mass: float, sx: float, sy: float, sz: float) -> str:
     """Inertia of a solid box, so that the physics engine has something sane to work with."""
@@ -39,18 +45,26 @@ def _cyl_inertia(mass: float, r: float, h: float) -> str:
             f'<iyy>{ix:.4f}</iyy><iyz>0</iyz><izz>{mass * r * r / 2.0:.4f}</izz></inertia>')
 
 
-def _wheel(name: str, x: float, y: float, r: float, w: float, body: str) -> str:
-    """One wheel, as its own link and a continuous joint on the body."""
+def _wheel(name: str, x: float, y: float, r: float, w: float, body: str,
+           mass: float = 2.0, mesh: str = '') -> str:
+    """One wheel, as its own link and a continuous joint on the body.
+
+    mesh: a wheel mesh to draw in place of the cylinder (its axis is the mesh z axis,
+    like the cylinder's, so the same link pose puts it on the axle). An empty mesh
+    draws nothing: the van is one mesh that already has its wheels in it."""
+    if mesh:
+        visual = (f'<visual name="{name}_v"><geometry><mesh><uri>{mesh}</uri></mesh>'
+                  f'</geometry></visual>')
+    else:
+        visual = ''
     return f"""
     <link name="{name}">
       <pose>{x:.3f} {y:.3f} {r:.3f} 1.5708 0 0</pose>
-      <inertial>{_cyl_inertia(2.0, r, w)}</inertial>
+      <inertial>{_cyl_inertia(mass, r, w)}</inertial>
       <collision name="{name}_c"><geometry><cylinder><radius>{r:.3f}</radius>
         <length>{w:.3f}</length></cylinder></geometry>
         <surface><friction><ode><mu>1.2</mu><mu2>1.0</mu2></ode></friction></surface></collision>
-      <visual name="{name}_v"><geometry><cylinder><radius>{r:.3f}</radius>
-        <length>{w:.3f}</length></cylinder></geometry>
-        <material><ambient>0.05 0.05 0.06 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse></material></visual>
+      {visual}
     </link>
     <joint name="{name}_joint" type="revolute">
       <parent>{body}</parent><child>{name}</child>
@@ -88,71 +102,74 @@ def _drive(name: str, wheels: List[str], separation: float, radius: float,
 
 
 def van_sdf(name: str, x: float, y: float, yaw: float = 0.0) -> str:
-    """The intervention van: a box body on four wheels, in the colours of the base."""
-    r, body_h = 0.34, 0.95                     # wheel radius, height of the floor over the ground
-    green, dark = '0.24 0.30 0.22 1', '0.12 0.14 0.12 1'
-    glass = '0.35 0.45 0.52 1'
-    wheels = ''.join(_wheel(f'{n}', px, py, r, 0.22, 'body')
-                     for n, px, py in (('fl', 1.30, 0.78), ('fr', 1.30, -0.78),
-                                       ('rl', -1.30, 0.78), ('rr', -1.30, -0.78)))
+    """The intervention van: the pickup mesh of the Gazebo model database on four wheels.
+
+    The mesh is 5.66 m long, 2.47 m wide and 1.86 m tall, it has its own wheels and it
+    stands on the ground at its own origin, nose towards +y; the -pi/2 of the visual turns
+    that nose towards +x, which is the direction the differential drive calls forward, and
+    the 0.12 m shifts the body so that the model origin is in the middle of it. The wheel
+    links keep the real axles (1.80 m apart, 0.38 m radius) so that the mesh stands at the
+    right height and the vehicle cannot tip; they are collisions without a visual, because
+    the wheels are drawn by the mesh."""
+    r = 0.38                                   # tyre radius: the mesh rests on the ground with it
+    wheels = ''.join(_wheel(f'{n}', px, py, r, 0.30, 'body', mass=25.0)
+                     for n, px, py in (('fl', 1.80, 0.90), ('fr', 1.80, -0.90),
+                                       ('rl', -1.80, 0.90), ('rr', -1.80, -0.90)))
     return f"""
   <model name="{name}">
     <pose>{x:.3f} {y:.3f} 0.0 0 0 {yaw:.4f}</pose>
     <link name="body">
-      <!-- The centre of mass is kept low on purpose: this is a tall box and it must not tip. -->
-      <inertial><pose>0 0 {r:.2f} 0 0 0</pose>{_box_inertia(900.0, 4.9, 1.95, 1.0)}</inertial>
-      <collision name="body_c"><pose>0 0 {body_h:.2f} 0 0 0</pose>
-        <geometry><box><size>4.9 1.95 1.5</size></box></geometry></collision>
-      <visual name="cargo"><pose>-0.75 0 {body_h + 0.25:.2f} 0 0 0</pose>
-        <geometry><box><size>3.4 1.95 1.9</size></box></geometry>
-        <material><ambient>{green}</ambient><diffuse>{green}</diffuse></material></visual>
-      <visual name="cab"><pose>1.55 0 {body_h - 0.05:.2f} 0 0 0</pose>
-        <geometry><box><size>1.5 1.9 1.25</size></box></geometry>
-        <material><ambient>{green}</ambient><diffuse>{green}</diffuse></material></visual>
-      <visual name="windscreen"><pose>2.22 0 {body_h + 0.22:.2f} 0 0 0</pose>
-        <geometry><box><size>0.12 1.72 0.7</size></box></geometry>
-        <material><ambient>{glass}</ambient><diffuse>{glass}</diffuse></material></visual>
-      <visual name="bumper"><pose>2.35 0 {r + 0.12:.2f} 0 0 0</pose>
-        <geometry><box><size>0.3 1.95 0.3</size></box></geometry>
-        <material><ambient>{dark}</ambient><diffuse>{dark}</diffuse></material></visual>
-      <visual name="beacon"><pose>1.3 0 {body_h + 0.62:.2f} 0 0 0</pose>
-        <geometry><box><size>0.5 0.22 0.16</size></box></geometry>
+      <!-- The centre of mass is kept low on purpose: this is a tall body and it must not tip. -->
+      <inertial><pose>0 0 {r:.2f} 0 0 0</pose>{_box_inertia(900.0, 5.2, 1.95, 1.4)}</inertial>
+      <collision name="body_c"><pose>0 0 1.05 0 0 0</pose>
+        <geometry><box><size>5.2 1.95 1.4</size></box></geometry></collision>
+      <visual name="shell"><pose>0.120 0 0 0 0 -1.5708</pose>
+        <geometry><mesh><uri>{MESHES}/pickup.dae</uri></mesh></geometry></visual>
+      <visual name="beacon"><pose>0.10 0 1.92 0 0 0</pose>
+        <geometry><box><size>0.9 0.24 0.12</size></box></geometry>
         <material><ambient>0.7 0.05 0.05 1</ambient><diffuse>0.9 0.1 0.1 1</diffuse>
           <emissive>0.6 0.03 0.03 1</emissive></material></visual>
     </link>{wheels}
-    {_drive(name, ['fl', 'fr', 'rl', 'rr'], 1.56, r, 8.0, 1.6)}
+    {_drive(name, ['fl', 'fr', 'rl', 'rr'], 1.80, r, 8.0, 1.6)}
   </model>"""
 
 
 def scout_sdf(name: str, x: float, y: float, yaw: float = 0.0) -> str:
-    """A scouting robot: a small four-wheeled rover with a sensor mast."""
-    r = 0.14
-    shell, mast = '0.78 0.66 0.16 1', '0.15 0.16 0.18 1'
-    wheels = ''.join(_wheel(f'{n}', px, py, r, 0.09, 'body')
-                     for n, px, py in (('fl', 0.22, 0.26), ('fr', 0.22, -0.26),
-                                       ('rl', -0.22, 0.26), ('rr', -0.22, -0.26)))
+    """A scouting robot: the pioneer3at of the Gazebo model database with a sensor mast.
+
+    Body, wheels, masses and inertias are the ones of that model (0.501 x 0.300 x 0.19 m
+    body 0.06 m over the axles, four 0.110 m wheels 0.250 m apart along the vehicle and
+    0.402 m across it), so the meshes fit the links at scale 1:1. The mast, the head and
+    the lamp are the project's own: they mark the two vehicles as the scouts in the camera
+    picture, and they are small enough not to change how the robot drives."""
+    r = 0.110                                  # pioneer3at wheel radius
+    deck = r + 0.06                            # the body sits 0.06 m over the axles
+    mast = '0.15 0.16 0.18 1'
+    wheels = ''.join(_wheel(f'{n}', px, py, r, 0.075, 'body', mass=1.5,
+                            mesh=f'{MESHES}/pioneer_wheel.dae')
+                     for n, px, py in (('fl', 0.125, 0.201), ('fr', 0.125, -0.201),
+                                       ('rl', -0.125, 0.201), ('rr', -0.125, -0.201)))
     return f"""
   <model name="{name}">
     <pose>{x:.3f} {y:.3f} 0.0 0 0 {yaw:.4f}</pose>
     <link name="body">
-      <inertial><pose>0 0 {r:.2f} 0 0 0</pose>{_box_inertia(28.0, 0.7, 0.5, 0.26)}</inertial>
-      <collision name="body_c"><pose>0 0 {r + 0.13:.2f} 0 0 0</pose>
-        <geometry><box><size>0.7 0.5 0.26</size></box></geometry></collision>
-      <visual name="shell"><pose>0 0 {r + 0.13:.2f} 0 0 0</pose>
-        <geometry><box><size>0.7 0.5 0.26</size></box></geometry>
-        <material><ambient>{shell}</ambient><diffuse>{shell}</diffuse></material></visual>
-      <visual name="mast"><pose>-0.1 0 {r + 0.42:.2f} 0 0 0</pose>
-        <geometry><cylinder><radius>0.035</radius><length>0.32</length></cylinder></geometry>
+      <inertial><pose>0 0 {deck:.3f} 0 0 0</pose>{_box_inertia(14.0, 0.501, 0.300, 0.19)}</inertial>
+      <collision name="body_c"><pose>0 0 {deck:.3f} 0 0 0</pose>
+        <geometry><box><size>0.501 0.300 0.19</size></box></geometry></collision>
+      <visual name="shell"><pose>0 0 {deck:.3f} 0 0 0</pose>
+        <geometry><mesh><uri>{MESHES}/pioneer_chassis.dae</uri></mesh></geometry></visual>
+      <visual name="mast"><pose>-0.10 0 {deck + 0.245:.3f} 0 0 0</pose>
+        <geometry><cylinder><radius>0.030</radius><length>0.30</length></cylinder></geometry>
         <material><ambient>{mast}</ambient><diffuse>{mast}</diffuse></material></visual>
-      <visual name="head"><pose>-0.1 0 {r + 0.62:.2f} 0 0 0</pose>
-        <geometry><cylinder><radius>0.075</radius><length>0.1</length></cylinder></geometry>
+      <visual name="head"><pose>-0.10 0 {deck + 0.435:.3f} 0 0 0</pose>
+        <geometry><cylinder><radius>0.065</radius><length>0.08</length></cylinder></geometry>
         <material><ambient>{mast}</ambient><diffuse>{mast}</diffuse></material></visual>
-      <visual name="light"><pose>0.33 0 {r + 0.17:.2f} 0 0 0</pose>
-        <geometry><box><size>0.06 0.3 0.08</size></box></geometry>
+      <visual name="light"><pose>0.24 0 {deck + 0.055:.3f} 0 0 0</pose>
+        <geometry><box><size>0.05 0.20 0.06</size></box></geometry>
         <material><ambient>0.8 0.7 0.1 1</ambient><diffuse>1 0.85 0.2 1</diffuse>
           <emissive>0.5 0.42 0.05 1</emissive></material></visual>
     </link>{wheels}
-    {_drive(name, ['fl', 'fr', 'rl', 'rr'], 0.52, r, 3.0, 2.5)}
+    {_drive(name, ['fl', 'fr', 'rl', 'rr'], 0.402, r, 3.0, 2.5)}
   </model>"""
 
 

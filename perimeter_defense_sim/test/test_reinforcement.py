@@ -1,13 +1,16 @@
 """The geometry and the timeline of the reinforcement team, without ROS."""
 
 import math
+import xml.etree.ElementTree as ET
 
-from perimeter_defense_sim.reinforcement import (Walker, breach_outside, chase, drive_to,
-                                                 entity, fence_crossing, line_abreast,
+from perimeter_defense_sim.reinforcement import (VAN_HALF_LENGTH, Walker, breach_outside, chase,
+                                                 dismount_places, drive_to,
+                                                 entity, fence_crossing, gate_stop, line_abreast,
                                                  loop_coordinate,
                                                  loop_length, loop_point, outside_fence,
                                                  route_progress, route_speed, scout_search,
-                                                 sealed_breaches, walk_limit)
+                                                 sealed_breaches, van_park, walk_limit)
+from perimeter_defense_sim.vehicles import vehicle_sdf
 
 FMIN, FMAX, OFF = (2.0, 2.0), (38.0, 26.0), 1.0     # the fence of FOB-3 and a scout standoff
 
@@ -164,3 +167,40 @@ def test_drive_to_reaches_the_point_it_is_given():
 def test_entity_names_are_safe_for_gazebo_topics():
     assert entity('INT-1') == 'int1' and entity('CRC-2') == 'crc2' and entity('duba') == 'duba'
     assert all(c.isalnum() for c in entity('INT-1'))
+
+
+def test_van_parks_with_its_nose_at_the_gate():
+    """The van stops short of the fence by half its body, or its nose is in the gate."""
+    stop = gate_stop((2.0, 2.0), 18.5, 21.5, 1.0)
+    park = van_park(stop)
+    assert park[0] == stop[0]
+    assert math.isclose(park[1] + VAN_HALF_LENGTH, stop[1])
+    assert park[1] + VAN_HALF_LENGTH < 2.0            # the nose is south of the fence
+
+
+def test_the_team_lines_up_behind_the_body_not_inside_it():
+    park = van_park(gate_stop((2.0, 2.0), 18.5, 21.5, 1.0))
+    places = dismount_places(park, 3, 1.2)
+    rear = park[1] - VAN_HALF_LENGTH
+    assert len(places) == 3
+    for x, y in places:
+        assert y < rear                                # behind the tailgate
+        assert rear - y < 1.0                          # but still right behind it
+    assert [x for x, _ in places] == sorted((x for x, _ in places), reverse=True)
+
+
+def test_the_vehicles_are_meshes_with_their_own_collisions():
+    for kind, name in (('van', 'duba'), ('scout', 'crc1')):
+        root = ET.fromstring(f'<sdf version="1.9"><world name="w">'
+                             f'{vehicle_sdf(kind, name, 0.0, 0.0, 0.0)}</world></sdf>')
+        model = root.find('world/model')
+        uris = [u.text for u in model.iter('uri')]
+        assert uris, kind
+        for uri in uris:
+            assert uri.startswith('model://fob3_vehicles/meshes/'), uri
+        # A mesh is what is seen; the physics is the project's own.
+        assert len(model.findall('link')) == 5          # body and four wheels
+        assert len(model.findall('joint')) == 4
+        assert list(model.iter('collision'))
+        assert [p.get('name') for p in model.findall('plugin')] == [
+            'gz::sim::systems::DiffDrive', 'gz::sim::systems::PosePublisher']

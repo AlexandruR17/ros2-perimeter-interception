@@ -150,7 +150,10 @@ def _launch_robot(context, *args, **kwargs):
     # Robot description.
     mappings = {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in hw.items()}
     variant = LaunchConfiguration('variant').perform(context)
-    mappings.update({'ns': robot, 'enable_camera': 'true' if camera else 'false', 'variant': variant})
+    mappings.update({'ns': robot, 'enable_camera': 'true' if camera else 'false', 'variant': variant,
+                     # Absolute file:// URI of the installed meshes: RViz and Gazebo both
+                     # resolve it as it is, with no resource path to set up.
+                     'mesh_dir': 'file://' + os.path.join(desc_pkg, 'meshes')})
     if variant == 'transport':
         mappings['max_linear_velocity'] = str(fleet['transport']['max_speed'])
     lidar_rate = LaunchConfiguration('lidar_rate').perform(context)

@@ -180,9 +180,23 @@ def gate_stop(fence_min: XY, gate_from: float, gate_to: float, standoff: float) 
     return ((gate_from + gate_to) / 2.0, fence_min[1] - 2.0 * standoff)
 
 
-def dismount_places(stop: XY, count: int, spacing: float, back: float = 1.5) -> List[XY]:
-    """Where the team lines up behind the van, across the road, facing the gate."""
-    return line_abreast((stop[0], stop[1] - back), math.pi / 2.0, count, spacing)
+# Half the length of the van's body (the pickup mesh is 5.66 m long, see vehicles.py).
+# The van drives up the access road nose first, so its own origin has to stop this far
+# short of the point in front of the gate, or the nose would be inside the closed gate.
+VAN_HALF_LENGTH = 2.83
+
+
+def van_park(stop: XY, half_length: float = VAN_HALF_LENGTH) -> XY:
+    """Where the van's origin stops, so that its nose is at the point in front of the gate."""
+    return (stop[0], stop[1] - half_length)
+
+
+def dismount_places(park: XY, count: int, spacing: float,
+                    back: float = VAN_HALF_LENGTH + 0.5) -> List[XY]:
+    """Where the team lines up behind the van, across the road, facing the gate.
+
+    park is where the van's origin stands, so back has to clear half its body first."""
+    return line_abreast((park[0], park[1] - back), math.pi / 2.0, count, spacing)
 
 
 def route_progress(route: Sequence[XY], travelled: float) -> Tuple[XY, float]:

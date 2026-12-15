@@ -14,6 +14,10 @@
   <!-- interceptor (LUP) or transport (TRN: same base with a cargo box, sand coloured) -->
   <xacro:arg name="variant" default="interceptor"/>
   <xacro:arg name="enable_camera" default="true"/>
+  <!-- Where the visual meshes are. The launch file passes the absolute path of the
+       installed share/meshes as a file:// URI, which both RViz and Gazebo resolve
+       without any extra resource path; the default below is for running xacro by hand. -->
+  <xacro:arg name="mesh_dir" default="package://perimeter_defense_description/meshes"/>
   <xacro:arg name="lidar_samples" default="720"/>
   <xacro:arg name="lidar_rate" default="10"/>
   <xacro:arg name="lidar_range_max" default="30.0"/>
@@ -32,6 +36,7 @@
   <xacro:arg name="wheel_mu_lateral" default="0.3"/>
 
   <xacro:property name="ns" value="$(arg ns)"/>
+  <xacro:property name="meshes" value="$(arg mesh_dir)"/>
 
   <!-- Jackal-like dimensions -->
   <xacro:property name="chassis_x" value="0.42"/>
@@ -44,11 +49,14 @@
   <xacro:property name="wheel_base" value="0.262"/>
   <xacro:property name="track" value="0.375"/>
   <xacro:property name="chassis_z_center" value="0.155"/>
+  <!-- Height of the axle plane over the ground, the frame the chassis mesh is drawn from. -->
+  <xacro:property name="axle_plane" value="${wheel_radius - 0.0345}"/>
 
   <material name="olive"><color rgba="0.33 0.36 0.24 1"/></material>
   <material name="black"><color rgba="0.08 0.08 0.08 1"/></material>
   <material name="grey"><color rgba="0.45 0.45 0.45 1"/></material>
   <material name="sand"><color rgba="0.62 0.55 0.38 1"/></material>
+  <xacro:property name="body_colour" value="${'sand' if '$(arg variant)' == 'transport' else 'olive'}"/>
 
   <xacro:macro name="box_inertia" params="m x y z">
     <inertia ixx="${m * (y*y + z*z) / 12.0}" ixy="0" ixz="0"
@@ -58,15 +66,23 @@
 
   <link name="base_link">
     <visual>
-      <origin xyz="0 0 ${chassis_z_center}"/>
-      <geometry><box size="${chassis_x} ${chassis_y} ${chassis_z}"/></geometry>
-      <material name="olive"/>
+      <!-- Chassis mesh of the Clearpath Jackal, at scale 1:1 (see meshes/THIRD_PARTY.md).
+           Its own frame has x across the vehicle and z along it, hence the rotation, and
+           the mesh is drawn from the axle plane, which sits ${axle_plane} over the ground. -->
+      <origin xyz="0 0 ${axle_plane - 0.0655}" rpy="${pi/2} 0 ${pi/2}"/>
+      <geometry><mesh filename="${meshes}/jackal-base.stl"/></geometry>
+      <material name="${body_colour}"/>
     </visual>
     <visual>
-      <!-- Fenders over the wheels -->
-      <origin xyz="0 0 ${chassis_z_center + 0.06}"/>
-      <geometry><box size="0.508 0.43 0.03"/></geometry>
-      <material name="olive"/>
+      <!-- Fenders over the wheels, front and rear -->
+      <origin xyz="0 0 ${axle_plane}"/>
+      <geometry><mesh filename="${meshes}/jackal-fender.stl"/></geometry>
+      <material name="black"/>
+    </visual>
+    <visual>
+      <origin xyz="0 0 ${axle_plane}" rpy="0 0 ${pi}"/>
+      <geometry><mesh filename="${meshes}/jackal-fender.stl"/></geometry>
+      <material name="black"/>
     </visual>
     <xacro:if value="${'$(arg variant)' == 'transport'}">
       <visual>
@@ -91,7 +107,7 @@
     <link name="${name}_wheel">
       <visual>
         <origin rpy="${pi/2} 0 0"/>
-        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+        <geometry><mesh filename="${meshes}/jackal-wheel.stl"/></geometry>
         <material name="black"/>
       </visual>
       <collision>

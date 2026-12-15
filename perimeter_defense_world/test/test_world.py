@@ -64,3 +64,16 @@ def test_decor_is_scenery_only():
         flags = visual.find('visibility_flags')
         assert flags is not None, visual.get('name')
         assert int(flags.text, 16) == FENCE_MESH_VISIBILITY_FLAG
+
+
+def test_vehicle_meshes_are_shipped_with_their_attribution():
+    """perimeter_defense_sim/vehicles.py asks for these by model:// URI."""
+    model = os.path.join(PKG, 'models', 'fob3_vehicles')
+    for name in ('meshes/pickup.dae', 'meshes/pioneer_chassis.dae', 'meshes/pioneer_wheel.dae',
+                 'materials/textures/pickup_diffuse.jpg', 'materials/textures/wheels2.jpg',
+                 'model.config', 'THIRD_PARTY.md'):
+        assert os.path.getsize(os.path.join(model, *name.split('/'))) > 0, name
+    with open(os.path.join(model, 'THIRD_PARTY.md'), encoding='utf-8') as f:
+        notice = f.read()
+    assert 'Creative Commons Attribution 3.0' in notice
+    assert 'osrf/gazebo_models' in notice

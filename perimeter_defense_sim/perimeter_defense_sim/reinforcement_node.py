@@ -65,7 +65,7 @@ from perimeter_defense_sim.reinforcement import (ADVANCE, DISMOUNT, DONE, IDLE, 
                                                  loop_coordinate,
                                                  loop_length, loop_point, outside_fence,
                                                  route_progress, route_speed, scout_search,
-                                                 sealed_breaches)
+                                                 sealed_breaches, van_park)
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
@@ -218,8 +218,8 @@ class Reinforcement(Node):
         sur = self.layout.surroundings
         road_y = float((sur.get('county_road') or {}).get('y', -7.0))
         start_x = float((sur.get('bounds') or {}).get('min', [-40.0])[0]) / 2.0
-        stop = self.gate_stop()
-        return [(start_x, road_y), (stop[0], road_y), stop]
+        park = van_park(self.gate_stop())
+        return [(start_x, road_y), (park[0], road_y), park]
 
     def gate_in(self) -> List[XY]:
         """The two waypoints that take somebody on foot through the gate."""
@@ -359,10 +359,11 @@ class Reinforcement(Node):
     def dismount(self) -> None:
         """The team gets out in a line behind the van; the two scouts leave at once."""
         stop = self.gate_stop()
-        self.van.position, self.van.job = stop, 'oprita la poarta'
+        park = van_park(stop)
+        self.van.position, self.van.job = park, 'oprita la poarta'
         count = max(1, int(self.g('team_size')))
         spacing = float(self.g('team_spacing'))
-        places = dismount_places(stop, count, spacing)
+        places = dismount_places(park, count, spacing)
         entry = self.layout.detention.entry if self.layout.detention \
             else self.layout.objective_target
         posts = line_abreast(entry, math.pi / 2.0, count, spacing)

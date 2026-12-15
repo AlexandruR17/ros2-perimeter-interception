@@ -154,9 +154,18 @@ UGV în patrulare) poate lua singură până la un minut.
 
   Cronologia ei, măsurată pe nod cu parametrii impliciți din
   `ws/src/perimeter_defense_sim/config/reinforcement.yaml`: sirena la secunda 0, duba oprită în fața
-  porții la 30 s, militarii coborâți în linie și cei doi cercetași plecați în același moment, breșa de
-  vest găsită la 45 s și cea de nord la 60 s (cercetașul de vest are 27,5 m de parcurs, cel de nord
-  53,5 m), militarii în poziție la 66 s și 68 s, breșele fixate la **86 s** și **88 s**.
+  porții la 30 s, militarii coborâți în linie în spatele ei și cei doi cercetași plecați în același
+  moment, breșa de vest găsită la 47 s și cea de nord la 61 s (cercetașul de vest are 27,5 m de
+  parcurs, cel de nord 53,5 m), militarii în poziție la 66 s și 70 s, breșele fixate la **86 s** și
+  **90 s**.
+
+  **Sunetul sirenei.** Fișierul `ws/src/perimeter_defense_sim/sounds/siren.wav` este generat din
+  calcul (`make_siren.py`, o baleiere 440-880 Hz pe 4 s, repetată), nu este luat de nicăieri. Nodul
+  îl pornește singur dacă găsește un program de redare pe mașină, în ordinea `paplay`, `aplay`,
+  `ffplay`; pe WSL acestea vin din pachetele `pulseaudio-utils`, `alsa-utils` și `ffmpeg`, instalate
+  separat pentru că sunetul este opțional. Dacă nu există niciunul, nodul scrie o singură linie în
+  jurnal și merge mai departe: lipsa difuzorului nu este o eroare și `0_verifica.sh` nu o verifică.
+  Cu `siren_audio:=false` sunetul se oprește de tot, iar sirena rămâne pe `/base/siren` și în RViz.
 
   De aici vine o limită care trebuie spusă: în misiunile 1-5 fixarea nu poate opri pe nimeni. Intrușii
   de acolo intră la secundele 0, 2 și 20, iar un intrus trece gardul în circa 3 s de la pornire, deci
@@ -164,12 +173,15 @@ UGV în patrulare) poate lua singură până la un minut.
   numai pentru cineva care vine mai târziu, iar scenariile măsurate nu au pe nimeni atât de târziu.
   Pentru asta există **misiunea 6, „bresa fixata la timp”**, adăugată la sfârșitul fișierului
   `date/scenarii.json` și nefolosită de comparație: acolo I3 intră la 120 s, pe breșa de nord, fixată
-  la 88 s, și rămâne afară. Se vede cu:
+  la 90 s, și rămâne afară. Se vede cu:
 
   ```bash
   INTERVENTIE=true ./1_mediu.sh            # T1
-  ./4_misiune.sh 6                         # T2, dar numărul misiunii este 6
+  ./4_misiune.sh 6                         # T2
   ```
+
+  Argumentul lui `4_misiune.sh` este **numărul de misiuni**, nu indicele uneia: `6` le rulează pe
+  toate șase în ordine, iar a șasea este cea de mai sus. Durează în jur de zece minute.
 
   O misiune nu moștenește breșele fixate de misiunea dinainte: la fiecare anunț de rulare nouă pe
   `/saii4/rulare` echipa se retrage și breșele se redeschid, pentru că între două incidente baza este
@@ -343,6 +355,25 @@ regulii naive se vede o singură dată, dar se vede foarte clar: un intruș ajun
 
 Nodul `emulator_posturi.py` din exemplul kitului este șters de `make_p3_kit.sh`: proiectul are propriul
 emulator, cu intruși și detecții, nu cu posturi.
+
+**Modele care nu sunt ale mele.** Ca să nu fie geometrii, corpurile din lume folosesc patru seturi de
+plase 3D luate din proiecte publice, nemodificate, cu licența și sursa scrise lângă ele:
+
+| plasele | de unde | licența | pentru ce |
+|---|---|---|---|
+| `walk.dae`, `run.dae`, `stand.dae` (plus copiile recolorate `soldier.dae` și `intruder.dae`) | fișierele media Gazebo Classic | Apache 2.0, OSRF | militarii GIR, cei trei din echipa de intervenție și intrușii |
+| `jackal-base.stl`, `jackal-wheel.stl`, `jackal-fender.stl` | `jackal_description` (Clearpath Robotics) | BSD 3-Clause | corpul și roțile celor doi UGV |
+| `pickup.dae` cu texturile ei | baza de modele Gazebo (`osrf/gazebo_models`) | CC BY 3.0 | duba echipei de intervenție |
+| `pioneer_chassis.dae`, `pioneer_wheel.dae` | aceeași bază, modelul `pioneer3at` | CC BY 3.0 | cei doi roboți de cercetare |
+
+Notițele de atribuire stau în `ws/src/perimeter_defense_description/meshes/THIRD_PARTY.md` și
+`ws/src/perimeter_defense_world/models/fob3_vehicles/THIRD_PARTY.md`. Plasele sunt numai partea
+văzută: coliziunile, masele, inerțiile, senzorii și parametrii de deplasare sunt scriși în proiect și
+nu s-au schimbat când am pus plasele, fiindcă UGV-ul fusese dimensionat de la început după un Jackal
+(0,42 x 0,31 m, roți de 0,098 m), iar cercetașii păstrează dimensiunile modelului `pioneer3at`. La fel
+și decorul bazei (stâlpi de iluminat, poarta cu gheretă și barieră, parapeți, camioane parcate,
+antene, rezervoare): are numai parte vizuală, cu bitul de vizibilitate care îl ascunde de lidare, și
+nicio coliziune, deci nu schimbă nici harta, nici planificarea, nici timpii măsurați.
 
 **Limite, ce nu funcționează încă.**
 

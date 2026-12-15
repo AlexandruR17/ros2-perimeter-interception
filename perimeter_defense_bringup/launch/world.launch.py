@@ -24,7 +24,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from perimeter_defense_sim.actors import actor_sdf
-from perimeter_defense_sim.reinforcement import dismount_places, gate_stop
+from perimeter_defense_sim.reinforcement import dismount_places, gate_stop, van_park
 from perimeter_defense_sim.vehicles import vehicle_sdf
 from perimeter_defense_world.geometry import load_layout
 
@@ -97,7 +97,7 @@ def _reinforcement_pose(layout, name: str) -> tuple:
     """
     g = layout.surroundings.get('main_gate') or {}
     stop = gate_stop(layout.fence_min, float(g.get('from', 18.5)), float(g.get('to', 21.5)), 1.0)
-    places = dismount_places(stop, 3, 1.2)
+    places = dismount_places(van_park(stop), 3, 1.2)
     k = int(''.join(c for c in name if c.isdigit()) or 1) - 1
     x, y = places[k % len(places)]
     return x, y, math.pi / 2.0                     # facing the gate

@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- Mesh container only. perimeter_defense_sim/vehicles.py references
+       model://fob3_vehicles/meshes/*.dae directly. -->
+  <model name="fob3_vehicles"><static>true</static><link name="link"/></model>
+</sdf>
