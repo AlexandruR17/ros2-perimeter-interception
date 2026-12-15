@@ -171,6 +171,11 @@ UGV în patrulare) poate lua singură până la un minut.
   ./4_misiune.sh 6                         # T2, dar numărul misiunii este 6
   ```
 
+  O misiune nu moștenește breșele fixate de misiunea dinainte: la fiecare anunț de rulare nouă pe
+  `/saii4/rulare` echipa se retrage și breșele se redeschid, pentru că între două incidente baza este
+  pusă la loc. Fără asta, pe `./4_misiune.sh 3` prima misiune ar decurge normal și următoarele două ar
+  rămâne fără niciun intrus în bază, opriți la gard înainte să se întâmple ceva.
+
   Regula din emulator este `walk_limit` (`perimeter_defense_sim/reinforcement.py`, verificată de teste):
   un intrus a cărui breșă a fost fixată **înainte să fi intrat pe ea** merge până la o jumătate de metru
   de gard și se oprește acolo, în starea `blocked`; cine era deja înăuntru în momentul fixării merge mai

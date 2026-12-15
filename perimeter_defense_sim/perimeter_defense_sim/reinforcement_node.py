@@ -87,6 +87,8 @@ class Reinforcement(Node):
         p('siren_period_s', 1.0)           # s, the flash and the repeat of the sound
         p('siren_sound', '')               # path of a wav file, or empty for no sound
         p('report_period_s', 5.0)          # s between two reports about the same intruder
+        p('reset_topic', '/saii4/rulare')  # a new run of the exercise is announced here: the team
+                                           #   stands down and the breaches are open again
         self.enabled = bool(self.get_parameter('enabled').value)
         self.layout = load_layout()
         self.fmin, self.fmax = self.layout.fence_min, self.layout.fence_max
@@ -101,6 +103,13 @@ class Reinforcement(Node):
         self.sealed_pub = self.create_publisher(String, '/perimeter/sealed', latched)
         self.marker_pub = self.create_publisher(MarkerArray, '/reinforcement/markers', 10)
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
+        # One exercise is several missions, one after another, and the base is put back as it was
+        # between them. Without this the breaches sealed in one mission would still be sealed when
+        # the next one starts, and its intruders would be stopped at the fence before anything
+        # happened. Any message here means a new run: stand down and start over.
+        if str(self.g('reset_topic')):
+            self.create_subscription(String, str(self.g('reset_topic')),
+                                     lambda _: self.reset(), 10)
 
         self.phase = IDLE
         self.t0: Optional[float] = None
@@ -126,6 +135,29 @@ class Reinforcement(Node):
 
     def g(self, name: str):
         return self.get_parameter(name).value
+
+    def reset(self) -> None:
+        """A new run starts: the team is back outside and the breaches are open again."""
+        if self.t0 is not None:
+            self.get_logger().warn('rulare noua: echipa de interventie se retrage, bresele se redeschid')
+        self.phase = IDLE
+        self.t0 = None
+        self.tracks = {}
+        self.van = Walker('duba', self.van_route()[0], 0.0)
+        self.team, self.scouts = [], []
+        self.scout_target, self.found, self.guard_at, self.holder = {}, {}, {}, {}
+        self.held_since, self.reported = {}, {}
+        self.sealed = []
+        self.siren_pub.publish(String(data='off'))
+        self.sealed_pub.publish(String(data='[]'))
+        self.marker_pub.publish(MarkerArray(markers=[self.clear_markers()]))
+
+    def clear_markers(self) -> Marker:
+        m = Marker()
+        m.header.frame_id = 'map'
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.action = Marker.DELETEALL
+        return m
 
     def now_s(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
