@@ -53,6 +53,7 @@ import rclpy
 from geometry_msgs.msg import Point
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from ament_index_python.packages import get_package_share_directory
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import ColorRGBA, String
 from visualization_msgs.msg import Marker, MarkerArray
@@ -85,7 +86,9 @@ class Reinforcement(Node):
         p('seal_s', 20.0)                  # s of holding a breach before it counts as sealed
         p('arrive_m', 0.6)                 # m, close enough to count as arrived
         p('siren_period_s', 1.0)           # s, the flash and the repeat of the sound
-        p('siren_sound', '')               # path of a wav file, or empty for no sound
+        p('siren_audio', True)             # play the alarm out loud as well
+        p('siren_sound', '')               # a wav file of your own; empty means the one in the
+                                           #   package, sounds/siren.wav, written by make_siren.py
         p('report_period_s', 5.0)          # s between two reports about the same intruder
         p('reset_topic', '/saii4/rulare')  # a new run of the exercise is announced here: the team
                                            #   stands down and the breaches are open again
@@ -125,10 +128,14 @@ class Reinforcement(Node):
         self.sealed: List[str] = []
         self.reported: Dict[int, float] = {}
         self.last = self.now_s()
+        self.siren_on = False
+        self.sound = None                  # the player that is sounding the alarm, if any
+        self.no_sound = False              # this machine cannot play it: stop trying
         self.siren_pub.publish(String(data='off'))
         self.sealed_pub.publish(String(data='[]'))
         if self.enabled:
             self.create_timer(self.PERIOD_S, self.tick)
+            self.create_timer(1.0, self.keep_sounding)
             self.get_logger().info('reinforcement team: waiting for the alarm')
         else:
             self.get_logger().info('reinforcement team: off (enabled:=false)')
@@ -148,6 +155,8 @@ class Reinforcement(Node):
         self.scout_target, self.found, self.guard_at, self.holder = {}, {}, {}, {}
         self.held_since, self.reported = {}, {}
         self.sealed = []
+        self.siren_on = False
+        self.hush()
         self.siren_pub.publish(String(data='off'))
         self.sealed_pub.publish(String(data='[]'))
         self.marker_pub.publish(MarkerArray(markers=[self.clear_markers()]))
@@ -203,21 +212,71 @@ class Reinforcement(Node):
         self.phase = INBOUND
         self.van = Walker('duba', self.van_route()[0], 0.0)
         self.van.job = 'in drum spre poarta'
+        self.siren_on = True
         self.siren_pub.publish(String(data='on'))
-        self.play_siren()
+        self.keep_sounding()
         self.get_logger().warn('ALARMA: intrus confirmat in baza. Echipa de interventie a plecat.')
 
-    def play_siren(self) -> None:
-        """Best effort: a simulation machine usually has no sound, which is not an error."""
-        path = str(self.g('siren_sound') or '')
-        player = shutil.which('aplay') or shutil.which('paplay')
-        if not path or not os.path.isfile(path) or player is None:
+    def siren_file(self) -> str:
+        """The wav to sound: the one asked for, else the one in the package."""
+        given = str(self.g('siren_sound') or '')
+        if given:
+            return given
+        try:
+            return os.path.join(get_package_share_directory('perimeter_defense_sim'),
+                                'sounds', 'siren.wav')
+        except Exception:                  # the package is not installed where we can see it
+            return ''
+
+    @staticmethod
+    def player_args(path: str) -> Optional[List[str]]:
+        """How to play one wav, with whatever this machine has. None when it has nothing.
+
+        paplay first because that is what WSLg gives a Ubuntu under Windows, then plain ALSA,
+        then ffplay, which comes with ffmpeg and is on a lot of machines that have neither.
+        """
+        if not path or not os.path.isfile(path):
+            return None
+        for name, args in (('paplay', [path]),
+                           ('aplay', ['-q', path]),
+                           ('ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', path])):
+            found = shutil.which(name)
+            if found:
+                return [found] + args
+        return None
+
+    def keep_sounding(self) -> None:
+        """The alarm sounds for as long as it is on: the wav is a few seconds, so play it again.
+
+        Best effort on purpose. A simulation machine often has no sound card and no player at
+        all, and an alarm nobody can hear is not a reason to fail: the state on /base/siren and
+        the flashing marker are the parts the exercise depends on.
+        """
+        if not self.siren_on or not bool(self.g('siren_audio')):
+            return self.hush()
+        if self.no_sound:                  # nothing can play it here: said once, not again
+            return
+        if self.sound is not None and self.sound.poll() is None:
+            return                         # still playing
+        path = self.siren_file()
+        args = self.player_args(path)
+        if args is None:
+            self.get_logger().info('sirena: fara sunet pe masina asta (lipseste paplay, aplay sau '
+                                   'ffplay, ori fisierul); starea si markerul raman')
+            self.no_sound = True
             return
         try:
-            args = [player, '-q', path] if player.endswith('aplay') else [player, path]
-            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.sound = subprocess.Popen(args, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL)
         except OSError:
-            pass
+            self.get_logger().info(f'sirena: {args[0]} nu a pornit; starea si markerul raman')
+            self.no_sound = True
+
+    def hush(self) -> None:
+        """Stop the alarm sounding (it was turned off, or the team stood down)."""
+        if self.sound is not None and self.sound.poll() is None:
+            self.sound.terminate()
+        self.sound = None
 
     # -- the timeline ---------------------------------------------------------
     def tick(self) -> None:
@@ -401,13 +460,9 @@ class Reinforcement(Node):
         self.marker_pub.publish(MarkerArray(markers=self.markers(now)))
 
     def markers(self, now: float) -> List[Marker]:
-        period = float(self.g('siren_period_s'))
-        flash = (now % (2.0 * period)) < period
-        out = [self.box('siren', 0, (self.layout.objective_target[0],
-                                     self.layout.objective_target[1], 7.0), (1.6, 1.6, 1.6),
-                        (1.0, 0.1, 0.1, 0.95 if flash else 0.15)),
-               self.box('van', 0, (self.van.position[0], self.van.position[1], 1.0),
-                        (4.6, 2.1, 2.0), (0.25, 0.3, 0.22, 1.0))]
+        out: List[Marker] = self.siren_markers(now)
+        out.append(self.box('van', 0, (self.van.position[0], self.van.position[1], 1.0),
+                            (4.6, 2.1, 2.0), (0.25, 0.3, 0.22, 1.0)))
         for k, w in enumerate(self.team):
             out.append(self.box('team', k, (w.position[0], w.position[1], 0.9),
                                 (0.5, 0.5, 1.8), (0.45, 0.75, 1.0, 1.0)))
@@ -423,6 +478,46 @@ class Reinforcement(Node):
             out.append(self.label('breach_text', k, (p[0], p[1], 2.6),
                                   f'BRESA {name.upper()}: ' + ('FIXATA' if done else 'GASITA')))
         return out
+
+    def siren_markers(self, now: float) -> List[Marker]:
+        """The alarm as the operator sees it: beacons on the roofs and a line he cannot miss.
+
+        Two beacons flashing out of phase, as a pair of real rotating lights would, a ring that
+        opens over the base on every beat, and the alarm itself written above the middle of it.
+        """
+        period = float(self.g('siren_period_s'))
+        phase = (now % (2.0 * period)) / (2.0 * period)      # 0 .. 1 over one beat
+        on = phase < 0.5
+        cx, cy = self.layout.objective_target
+        out: List[Marker] = []
+        roofs = [b for b in self.layout.buildings
+                 if b.name in ('command', 'barracks', 'hangar', 'workshop')] or self.layout.buildings
+        for k, b in enumerate(roofs[:4]):
+            lit = on if k % 2 == 0 else not on                # the pair alternates
+            out.append(self.box('siren', k, (b.center[0], b.center[1], b.height + 1.1),
+                                (0.7, 0.7, 0.7),
+                                (1.0, 0.12, 0.12, 0.95 if lit else 0.12)))
+            out.append(self.cylinder('siren_glow', k, (b.center[0], b.center[1], b.height + 1.1),
+                                     3.0 if lit else 0.6, 0.25,
+                                     (1.0, 0.2, 0.2, 0.30 if lit else 0.05)))
+        grow = (now % (2.0 * period)) / (2.0 * period)        # the ring opens, then starts again
+        out.append(self.cylinder('siren_ring', 0, (cx, cy, 0.25), 6.0 + 34.0 * grow, 0.1,
+                                 (1.0, 0.15, 0.15, max(0.0, 0.45 * (1.0 - grow)))))
+        text = self.label('siren_text', 0, (cx, cy, 11.0),
+                          'ALARMA  ·  INTRUS IN PERIMETRU' if on else 'ALARMA')
+        text.scale.z = 1.6
+        text.color = ColorRGBA(r=1.0, g=0.25 if on else 0.6, b=0.25 if on else 0.6, a=1.0)
+        out.append(text)
+        return out
+
+    def cylinder(self, ns: str, i: int, at: Tuple[float, float, float], diameter: float,
+                 height: float, rgba: Tuple[float, float, float, float]) -> Marker:
+        m = self.marker(ns, i, Marker.CYLINDER)
+        m.pose.position = Point(x=at[0], y=at[1], z=at[2])
+        m.scale.x = m.scale.y = max(0.01, diameter)
+        m.scale.z = max(0.01, height)
+        m.color = ColorRGBA(r=rgba[0], g=rgba[1], b=rgba[2], a=rgba[3])
+        return m
 
     def marker(self, ns: str, i: int, kind: int) -> Marker:
         m = Marker()
