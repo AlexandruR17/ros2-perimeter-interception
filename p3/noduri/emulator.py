@@ -53,21 +53,25 @@ from rclpy.executors import ExternalShutdownException
 from std_msgs.msg import String, UInt32
 from visualization_msgs.msg import Marker, MarkerArray
 
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+
 from perimeter_defense_msgs.msg import Alert, Detection, DetectionArray, TrackArray
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
+from perimeter_defense_sim.reinforcement import fence_crossing, walk_limit
 from perimeter_defense_world.geometry import load_layout
 from saii4 import DIR_PROIECT, EmulatorBaza, ruleaza
 
-VISIBLE = ('walking', 'stopped', 'at_objective')
+VISIBLE = ('walking', 'stopped', 'at_objective', 'blocked')
 # The state of an intruder, in the words a Gazebo actor uses, for the soldier controller.
 STARE_ACTOR = {'waiting': 'waiting', 'walking': 'walking', 'stopped': 'stopped',
-               'at_objective': 'reached_target', 'hidden': 'hidden', 'removed': 'detained'}
+               'at_objective': 'reached_target', 'hidden': 'hidden', 'removed': 'detained',
+               'blocked': 'stopped'}      # standing at a breach the reinforcement team sealed
 
 
 class Intrus:
     """One scripted intruder: his route, where he is on it and what he is doing."""
 
-    def __init__(self, spec, path, speed):
+    def __init__(self, spec, path, speed, fence=None):
         self.id = spec['id']
         self.bresa = spec.get('bresa', 'north')
         self.alarma_s = float(spec.get('alarma_s', 0.0))
@@ -80,6 +84,9 @@ class Intrus:
         self.t_contact = None        # s from the start of the mission, when he stopped
         self.t_obiectiv = None       # ... when he reached the depot
         self.marja = None            # s he would still have needed, when he was stopped
+        # Where his route gets into the base. Only used when his breach is sealed behind
+        # him: then he may not walk past it (see limita_m).
+        self.s_gard = fence_crossing(path, *fence) if fence else 0.0
 
     def point_at(self, s):
         for a, b in zip(self.path, self.path[1:]):
@@ -142,6 +149,13 @@ class Emulator(EmulatorBaza):
         # Where each track is, so a neutralize message can be matched to the right intruder.
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
         self.create_subscription(String, '/sim/emulated/predare', self.on_predare, 10)
+        # Breaches the reinforcement team has sealed, if it was started at all
+        # (reinforcement:=true). Nothing publishes here otherwise, so the intruders walk
+        # exactly as they did in every measured run.
+        self.brese_fixate = set()
+        self.create_subscription(String, '/perimeter/sealed', self.on_sealed,
+                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                                            durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.get_logger().info('scripted intruders, emulated detection: waiting for the mission')
 
     def g(self, nume):
@@ -182,7 +196,9 @@ class Emulator(EmulatorBaza):
             sarcini = [dict(sarcini[0], alarma_s=0)]
         self.intrusi = {}
         for spec in sarcini:
-            self.intrusi[spec['id']] = Intrus(spec, self.ruta(spec), float(spec.get('viteza', self.g('viteza'))))
+            self.intrusi[spec['id']] = Intrus(spec, self.ruta(spec),
+                                              float(spec.get('viteza', self.g('viteza'))),
+                                              (self.layout.fence_min, self.layout.fence_max))
         self.t0 = self.now()
         self.t_last = self.now()
         self.track_pos = {}
@@ -270,6 +286,20 @@ class Emulator(EmulatorBaza):
                 return True
         return False
 
+    def on_sealed(self, msg):
+        """The reinforcement team reports which breaches it has sealed."""
+        try:
+            fixate = set(json.loads(msg.data))
+        except ValueError:
+            return
+        for n in sorted(fixate - self.brese_fixate):
+            self.get_logger().warn(f'bresa {n} a fost fixata: cine nu a intrat deja pe ea nu mai intra')
+        self.brese_fixate = fixate
+
+    def limita_m(self, i):
+        """How far along his route he may still walk (walk_limit, tested in the package)."""
+        return walk_limit(i.length, i.s, i.s_gard, self.brese_fixate, i.bresa)
+
     def aplica_esecul(self):
         """The injected failure hits the intruder a UGV is dealing with: he hides."""
         vizibili = [i for i in self.intrusi.values() if i.state in VISIBLE]
@@ -295,12 +325,16 @@ class Emulator(EmulatorBaza):
         for i in self.intrusi.values():
             if i.state == 'waiting' and t >= i.alarma_s:
                 self.set_state(i, 'walking')
-            if i.state == 'walking' and not self.blocat(i):
-                i.s = min(i.length, i.s + i.speed * dt)
-                i.pos = i.point_at(i.s)
-                if math.dist(i.pos, self.target) <= self.g('target_radius'):
-                    i.t_obiectiv = t
-                    self.set_state(i, 'at_objective')
+            if i.state == 'walking':
+                limita = self.limita_m(i)         # i.length unless his breach was sealed
+                if limita < i.length and i.s >= limita - 1e-6:
+                    self.set_state(i, 'blocked')  # at the sealed breach: he cannot get in
+                elif not self.blocat(i):
+                    i.s = min(limita, i.s + i.speed * dt)
+                    i.pos = i.point_at(i.s)
+                    if math.dist(i.pos, self.target) <= self.g('target_radius'):
+                        i.t_obiectiv = t
+                        self.set_state(i, 'at_objective')
         stamp = self.get_clock().now().to_msg()
         self.publica_detectii(stamp)
         self.publica_actorii()

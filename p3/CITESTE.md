@@ -148,11 +148,33 @@ O misiune nominală cu două sarcini durează circa două minute, din care preg�
 UGV în patrulare) poate lua singură până la un minut.
 
 - **Echipa de intervenție din afara bazei**, care pleacă atunci când primul intrus este confirmat în
-  interiorul gardului, este stinsă implicit și se pornește cu `INTERVENTIE=true ./1_mediu.sh`. Este
-  stinsă implicit pentru că fixarea unei breșe schimbă chiar scenariile pe care s-au făcut măsurătorile
-  (intrusul I3 din misiunea 5 intră la 20 s de la alarmă, printr-o breșă care până atunci poate fi
-  fixată), deci rulările din `rezultate/` sunt făcute fără ea. Nodul citește pistele și scrie numai pe
-  topicurile lui: nu dă alerte, nu dă sarcini și nu atinge flota măsurată.
+  interiorul gardului, este stinsă implicit și se pornește cu `INTERVENTIE=true ./1_mediu.sh`. Nodul
+  citește pistele și scrie numai pe topicurile lui: nu dă alerte, nu dă sarcini și nu atinge flota
+  măsurată. Rulările din `rezultate/` sunt făcute fără ea.
+
+  Cronologia ei, măsurată pe nod cu parametrii impliciți din
+  `ws/src/perimeter_defense_sim/config/reinforcement.yaml`: sirena la secunda 0, duba oprită în fața
+  porții la 30 s, militarii coborâți în linie și cei doi cercetași plecați în același moment, breșa de
+  vest găsită la 45 s și cea de nord la 60 s (cercetașul de vest are 27,5 m de parcurs, cel de nord
+  53,5 m), militarii în poziție la 66 s și 68 s, breșele fixate la **86 s** și **88 s**.
+
+  De aici vine o limită care trebuie spusă: în misiunile 1-5 fixarea nu poate opri pe nimeni. Intrușii
+  de acolo intră la secundele 0, 2 și 20, iar un intrus trece gardul în circa 3 s de la pornire, deci
+  toți sunt deja înăuntru cu peste un minut înainte ca prima breșă să fie fixată. Fixarea contează
+  numai pentru cineva care vine mai târziu, iar scenariile măsurate nu au pe nimeni atât de târziu.
+  Pentru asta există **misiunea 6, „bresa fixata la timp”**, adăugată la sfârșitul fișierului
+  `date/scenarii.json` și nefolosită de comparație: acolo I3 intră la 120 s, pe breșa de nord, fixată
+  la 88 s, și rămâne afară. Se vede cu:
+
+  ```bash
+  INTERVENTIE=true ./1_mediu.sh            # T1
+  ./4_misiune.sh 6                         # T2, dar numărul misiunii este 6
+  ```
+
+  Regula din emulator este `walk_limit` (`perimeter_defense_sim/reinforcement.py`, verificată de teste):
+  un intrus a cărui breșă a fost fixată **înainte să fi intrat pe ea** merge până la o jumătate de metru
+  de gard și se oprește acolo, în starea `blocked`; cine era deja înăuntru în momentul fixării merge mai
+  departe. Fixarea închide drumul de intrare, nu scoate afară pe cine a intrat deja.
 
 **Dacă rulați din nou comparația, cifrele nu vor coincide cu tabelul de mai jos.** Nu este o scăpare,
 este măsurat: aceleași cinci misiuni, pe exact același cod și pe aceeași mașină, au dat întâi 3

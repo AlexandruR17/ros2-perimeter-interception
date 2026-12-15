@@ -2,10 +2,11 @@
 
 import math
 
-from perimeter_defense_sim.reinforcement import (Walker, breach_outside, line_abreast, loop_coordinate,
+from perimeter_defense_sim.reinforcement import (Walker, breach_outside, fence_crossing,
+                                                 line_abreast, loop_coordinate,
                                                  loop_length, loop_point, outside_fence,
                                                  route_progress, route_speed, scout_search,
-                                                 sealed_breaches)
+                                                 sealed_breaches, walk_limit)
 
 FMIN, FMAX, OFF = (2.0, 2.0), (38.0, 26.0), 1.0     # the fence of FOB-3 and a scout standoff
 
@@ -101,3 +102,31 @@ def test_walker_with_nowhere_to_go_stays_where_he_is():
     w.step(1.0)
     assert w.position == (5.0, 5.0)
     assert w.goal is None and w.arrived(0.1)
+
+
+def test_fence_crossing_is_where_the_route_enters_the_base():
+    """The route of an intruder starts outside, at his breach: this is where he gets in."""
+    path = [(30.5, 27.2), (30.5, 24.0), (25.0, 12.0)]       # in through the north breach
+    s = fence_crossing(path, FMIN, FMAX)
+    assert abs(s - (27.2 - 26.0)) < 0.01                    # 1.2 m from the spawn to the fence
+    path_w = [(0.8, 9.5), (4.0, 9.5)]                       # in through the west breach
+    assert abs(fence_crossing(path_w, FMIN, FMAX) - 1.2) < 0.01
+
+
+def test_fence_crossing_of_a_route_that_starts_inside_is_zero():
+    assert fence_crossing([(20.0, 12.0), (20.5, 9.2)], FMIN, FMAX) == 0.0
+
+
+def test_a_sealed_breach_stops_whoever_has_not_got_in_yet():
+    """He walks up to the breach and no further, half a metre short of the fence."""
+    assert walk_limit(40.0, 0.0, 1.2, {'north'}, 'north') == 0.7
+    assert walk_limit(40.0, 0.6, 1.2, {'north'}, 'north') == 0.7
+
+
+def test_a_sealed_breach_does_not_stop_whoever_is_already_inside():
+    assert walk_limit(40.0, 5.0, 1.2, {'north'}, 'north') == 40.0
+
+
+def test_an_intruder_whose_breach_is_not_sealed_walks_the_whole_route():
+    assert walk_limit(40.0, 0.0, 1.2, {'west'}, 'north') == 40.0
+    assert walk_limit(40.0, 0.0, 1.2, set(), 'north') == 40.0

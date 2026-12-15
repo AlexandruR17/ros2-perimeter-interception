@@ -1,5 +1,5 @@
 {
-  "descriere": "FOB-3: incidentele unei misiuni de aparare a perimetrului. Fiecare sarcina este un intrus care trece gardul prin bresa lui, la secunda alarma_s de la inceputul misiunii, si merge spre depozitul de munitie. bresa: north sau west; ruta: west (prin centru, 22 m de la bresa de nord) sau east (pe la est, drumul lung, 33 m); de la bresa de vest sunt 25 m. Viteza in m/s. Doua UGV rezolva incidentele pe rand: unul intercepteaza si tine contactul pana cand il preia un militar, celalalt pazeste obiectivul. Urgenta unui incident este timpul care ii mai trebuie intrusului pana la depozit, iar C2 o estimeaza din ce vede urmaritorul: cat mai are de mers pe harta si cat de repede merge. De aceea cei doi intra aproape in acelasi timp (alarma la 0 si 2 s): altfel, cand se ia decizia, C2 stie de un singur incident si orice regula raspunde la fel. Diferenta dintre scenarii este viteza, nu ruta, pentru ca ruta nu se poate ghici inainte sa fie mers pe ea. In trei misiuni cel care intra al doilea merge aproape de doua ori mai repede si trebuie oprit primul, desi incidentul mai vechi este celalalt: luat al doilea, el ajunge la depozit cu numai cateva secunde de marja; doua misiuni sunt martor: acolo cel mai vechi este si cel mai urgent, iar cele doua reguli trebuie sa dea aceeasi ordine. Intrusii intra pe brese diferite, ca fiecare track sa se lege fara dubiu de sarcina lui. Ruta de est, drumul lung, este numai in misiunea \u201ecel urgent e departe\u201d: acolo UGV-ul trebuie sa se repozitioneze dupa ce se vede pe unde merge de fapt, si asta se vede in marja. Pozitiile reale si timpii adevarati ii stie doar emulatorul si sunt folositi numai la evaluare (marja_s: secundele care ii mai ramasesera pana la depozit cand a fost oprit).",
+  "descriere": "FOB-3: incidentele unei misiuni de aparare a perimetrului. Fiecare sarcina este un intrus care trece gardul prin bresa lui, la secunda alarma_s de la inceputul misiunii, si merge spre depozitul de munitie. bresa: north sau west; ruta: west (prin centru, 22 m de la bresa de nord) sau east (pe la est, drumul lung, 33 m); de la bresa de vest sunt 25 m. Viteza in m/s. Doua UGV rezolva incidentele pe rand: unul intercepteaza si tine contactul pana cand il preia un militar, celalalt pazeste obiectivul. Urgenta unui incident este timpul care ii mai trebuie intrusului pana la depozit, iar C2 o estimeaza din ce vede urmaritorul: cat mai are de mers pe harta si cat de repede merge. De aceea cei doi intra aproape in acelasi timp (alarma la 0 si 2 s): altfel, cand se ia decizia, C2 stie de un singur incident si orice regula raspunde la fel. Diferenta dintre scenarii este viteza, nu ruta, pentru ca ruta nu se poate ghici inainte sa fie mers pe ea. In trei misiuni cel care intra al doilea merge aproape de doua ori mai repede si trebuie oprit primul, desi incidentul mai vechi este celalalt: luat al doilea, el ajunge la depozit cu numai cateva secunde de marja; doua misiuni sunt martor: acolo cel mai vechi este si cel mai urgent, iar cele doua reguli trebuie sa dea aceeasi ordine. Intrusii intra pe brese diferite, ca fiecare track sa se lege fara dubiu de sarcina lui. Ruta de est, drumul lung, este numai in misiunea \u201ecel urgent e departe\u201d: acolo UGV-ul trebuie sa se repozitioneze dupa ce se vede pe unde merge de fapt, si asta se vede in marja. Pozitiile reale si timpii adevarati ii stie doar emulatorul si sunt folositi numai la evaluare (marja_s: secundele care ii mai ramasesera pana la depozit cand a fost oprit). Misiunea 6 nu face parte din setul masurat: exista numai ca sa se vada fixarea bresei. Acolo I3 intra la 120 s, adica dupa ce echipa de interventie (INTERVENTIE=true) a avut timp sa ajunga, sa gaseasca bresa de nord si sa o fixeze, asa ca el ramane afara. Comparatia si masuratorile din raport folosesc primele cinci misiuni, neschimbate.",
   "brese": {
     "north": [
       30.5,
@@ -113,6 +113,32 @@
           "bresa": "north",
           "ruta": "west",
           "alarma_s": 20,
+          "viteza": 0.4
+        }
+      ]
+    },
+    {
+      "nume": "bresa fixata la timp",
+      "sarcini": [
+        {
+          "id": "I1",
+          "bresa": "north",
+          "ruta": "west",
+          "alarma_s": 0,
+          "viteza": 0.45
+        },
+        {
+          "id": "I2",
+          "bresa": "west",
+          "ruta": "west",
+          "alarma_s": 2,
+          "viteza": 0.95
+        },
+        {
+          "id": "I3",
+          "bresa": "north",
+          "ruta": "west",
+          "alarma_s": 120,
           "viteza": 0.4
         }
       ]

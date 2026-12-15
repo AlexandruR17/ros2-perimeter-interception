@@ -21,7 +21,7 @@ s, which is why their search needs no map and no planner.
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 XY = Tuple[float, float]
 
@@ -197,6 +197,48 @@ def outside_fence(p: XY, fence_min: XY, fence_max: XY, margin: float = 0.0) -> b
     """True when a point is outside the fence by more than margin."""
     return (p[0] < fence_min[0] - margin or p[0] > fence_max[0] + margin
             or p[1] < fence_min[1] - margin or p[1] > fence_max[1] + margin)
+
+
+def fence_crossing(path: Sequence[XY], fence_min: XY, fence_max: XY) -> float:
+    """Metres along a route at which it crosses the fence into the base.
+
+    An intruder's route starts outside, at his breach, so this is where he gets in.
+    A breach sealed before he reaches it stops him here: the emulator does not let him
+    walk past this point, which is what "nobody gets through it any more" means in metres.
+    """
+    def inside(p: XY) -> bool:
+        return (fence_min[0] <= p[0] <= fence_max[0]
+                and fence_min[1] <= p[1] <= fence_max[1])
+
+    s = 0.0
+    for a, b in zip(path, path[1:]):
+        if inside(a):
+            return s
+        d = math.dist(a, b)
+        if d > 0.0 and inside(b):
+            lo, hi = 0.0, 1.0
+            for _ in range(30):                     # the crossing is between lo (out) and hi (in)
+                mid = (lo + hi) / 2.0
+                p = (a[0] + (b[0] - a[0]) * mid, a[1] + (b[1] - a[1]) * mid)
+                lo, hi = (lo, mid) if inside(p) else (mid, hi)
+            return s + d * hi
+        s += d
+    return s
+
+
+def walk_limit(route_length: float, s: float, s_fence: float, sealed: Iterable[str],
+               breach: str, standoff: float = 0.5) -> float:
+    """How far along his route an intruder may walk.
+
+    All of it, unless the breach he came for was sealed while he was still outside it:
+    then he walks up to it and no further, stopping standoff short of the fence so that
+    he stands in front of the breach instead of in the gap. Somebody already inside when
+    it is sealed keeps walking: sealing a breach shuts the way in, it does not teleport
+    the people who used it back out.
+    """
+    if breach in sealed and s < s_fence:
+        return max(0.0, s_fence - standoff)
+    return route_length
 
 
 def sealed_breaches(held_since: Dict[str, float], now: float, seal_s: float) -> List[str]:
