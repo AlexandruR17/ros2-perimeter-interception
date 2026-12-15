@@ -134,17 +134,187 @@ O misiune nominală cu două sarcini durează circa două minute, din care preg�
 UGV în patrulare) poate lua singură până la un minut.
 
 ## 4. Eșecul de la mijlocul misiunii
-COMPLETAȚI. Ce eșec injectez, când (`ESEC_MISIUNE_DUPA_S`) și în ce pas cade de obicei. Ce face
-misiunea (`trateaza_esec`) și de ce este reacția potrivită. Rezultatele din `rezultate/misiuni.csv`.
+
+**Ce injectez și când.** `./5_esec_misiune.sh` pornește misiunile cu `ESEC_MISIUNE_DUPA_S=22.0`
+(`config.sh`): la 22 s de la începutul pasului de interceptare, emulatorul nu mai publică detecții
+pentru intrusul urmărit. Persoana există în continuare și merge mai departe spre depozit, dar sistemul
+nu o mai vede. Nu este o defecțiune a robotului, ci pierderea informației pe care stă toată misiunea,
+și cade exact peste pasul care tocmai se măsura.
+
+**În ce pas cade.** În interceptare (`noduri/pas.py`). Urmăritorul trece ținta în `LOST`, iar pasul se
+încheie cu `PIERDUT`. Înainte de a raporta, pasul măsoară reacția cerută la P1 (`reaction_to_loss`):
+după cât timp de la ultima detecție a fost declarată pierderea (`pierdut_s`), dacă alocatorul a pus
+UGV-ul angajat în rolul de căutare în cel mult 15 s (`cautare_s`, `asteptare_cautare_s`) și dacă
+depozitul a rămas păzit tot timpul (`paza_ok`). Pasul nu confirmă: o persoană pe care nu o mai vezi nu
+este o persoană oprită.
+
+**Ce face misiunea.** `trateaza_esec(s, motiv)` alege după motivul raportat, nu după pasul care a căzut:
+
+| Motivul pasului | Reacția misiunii | Starea misiunii |
+|---|---|---|
+| legătura radio pierdută sau starea sigură neconfirmată | `opreste`: flota nu mai este întreagă, misiunea se oprește în starea sigură | `OPRITA` |
+| intrusul a ajuns la depozit | `renunta`: incidentul este pierdut, se închide și se trece la următorul | `PARTIALA` |
+| ținta pierdută (`PIERDUT`) | `recuperare`: închide track-ul vechi cu `CLOSE <id>`, așteaptă până la 45 s (`reluare_s`) ca persoana să fie văzută din nou la cel mult 10 m (`reluare_m`) de locul unde a dispărut, leagă sarcina de track-ul nou și reia incidentul **o singură dată** (`REINCERCARI_MAX = 1`) | `COMPLETA`, dacă reluarea reușește |
+
+**De ce este reacția potrivită.** Persoana este în continuare în perimetru și merge în continuare spre
+depozit, deci incidentul nu se poate închide: se reia. Se reia însă o singură dată, pentru că altfel o
+țintă care nu mai apare ar ține misiunea deschisă la nesfârșit, iar al doilea UGV ar rămâne legat de
+obiectiv. Reluarea o caută unde a dispărut, în mijlocul bazei, nu la breșa ei: la reapariție are un
+număr de țintă nou, iar legarea pe breșă din secțiunea 1 nu ar mai recunoaște-o. Cât ține recuperarea,
+contractul nu se schimbă: UGV-ul angajat trece în căutare, celălalt păzește depozitul, iar timpul de
+recuperare intră în durata misiunii, pentru că este timp în care persoana merge.
+
+**Rezultatele** (`rezultate/misiuni.csv`, seria `20261215_011602`, `./5_esec_misiune.sh 2`): ambele
+misiuni `COMPLETA`, 2/2 sarcini fiecare, cu `reincercari = 1` și ordinea `I1>I2>I2` — al doilea `I2`
+este incidentul reluat după ascundere. Deci lanțul complet a fost parcurs o dată pe rezultate:
+pierderea țintei, căutarea, starea sigură, reapariția persoanei, reluarea incidentului și predarea ei
+militarului GIR.
 
 ## 5. Decizia
-COMPLETAȚI. Cele patru criterii, regula de referință și componenta inteligentă, nivelul și contractul.
+
+**Întrebarea.** La fiecare pas, coordonatorul are mai multe incidente deschise și doar doi roboți,
+dintre care unul păzește obiectivul. Decizia răspunde la două lucruri deodată: **ce incident se
+tratează acum** și **cu care UGV**. Atât: nu conduce robotul și nu schimbă nimic din pas.
+
+**Ce vede decizia.** Numai estimări. Poziția și viteza persoanei vin de la `tracker` (filtru Kalman
+peste detecții cu zgomot de 0,10 m), pozițiile UGV-urilor de la transpondere (eroare de circa 1 m), iar
+timpul unui UGV până în fața ei este o estimare peste distanța de parcurs pe hartă, în jurul clădirilor.
+Valorile adevărate nu sunt citite de nicio regulă; `test_no_ground_truth.py` verifică asta.
+
+**Cele patru criterii** (`noduri/decizie.py`, funcții pure, fără ROS, testate separat):
+
+| Criteriul | Ce înseamnă | Valorile |
+|---|---|---|
+| marja incidentului | secundele estimate până ajunge persoana la depozit, minus secundele de care are nevoie un UGV ca să fie în fața ei; negativ înseamnă că ajunge ea prima | se calculează pentru fiecare pereche (incident, UGV) |
+| timpul UGV-ului | distanța de condus pe hartă, în jurul clădirilor, peste viteza presupusă, plus rotirea; un UGV lângă intrus, dar cu un hangar între ei, nu este cel mai apropiat | `viteza_planificare 1.6` m/s, `rotire_s 2.0`, `ocol 1.3` cât timp nu există hartă |
+| penalizarea pazei | UGV-ul care păzește obiectivul costă mai mult, pentru că atunci celălalt trebuie să conducă până la punctul de pază | `penalizare_paza_s 6.0` s |
+| toleranța marjei | două marje mai apropiate decât atât sunt la fel de urgente; între ele decide alarma cea mai veche, ca la regula de referință, nu eroarea de estimare | `toleranta_marja_s 3.0` s |
+
+**Regula de referință** (`alege_referinta`), cea naivă din P1: incidentele în ordinea alarmelor (FIFO)
+și UGV-ul cel mai apropiat de persoană în linie dreaptă. Nu folosește nici marja, nici paza.
+
+**Componenta inteligentă** (`alege_scor`), nivelul 1: dintre incidentele care pot fi punctate, îl ia pe
+cel cu marja realizabilă cea mai mică — cel care s-ar pierde primul — și îl dă UGV-ului care ajunge
+primul în poziția de blocare, cu penalizarea pazei inclusă în cost. Dacă toate marjele sunt peste
+`orizont_s 40.0`, nimeni nu este în pericol și se ia cel mai apropiat, ca să nu se consume drum degeaba.
+Un incident a cărui estimare lipsește sau este veche nu se punctează; dacă nu se poate puncta niciunul,
+răspunde regula de referință, iar propunerea este marcată `estimata=False` și numărată în coloana
+`decizii_fara_estimare`.
+
+**Nivelul.** Nivelul 1 declarat: o funcție de scor deterministă, fără memorie, fără învățare și fără
+căutare peste viitoarele atribuiri. Alege lacom cel mai urgent incident și cel mai bun UGV pentru el,
+nu secvența optimă de atribuiri pentru toate incidentele deodată. Limita se vede la secțiunea 7.
+
+**Contractul.** Decizia doar propune. `valideaza()` verifică propunerea înainte de a fi executată, în
+două straturi: partea fără ROS (`decizie.valideaza`) cere ca incidentul să fie unul dintre cele rămase,
+să aibă deja un track și ca UGV-ul să fie din flotă și disponibil; partea din misiune cere în plus ca
+track-ul să fie și acum o amenințare în perimetru, să nu fie declarat propriu de IFF și ca decizia să nu
+se fi luat pe o estimare lipsă. O propunere respinsă este numărată în `propuneri_respinse` și misiunea
+trece la prima sarcină rămasă. Pașii își păstrează neschimbate precondițiile, timpul maxim și starea
+sigură, iar alocatorul ține obiectivul păzit cu robotul rămas. În ambele serii din secțiunea 6,
+`propuneri_respinse = 0` și `decizii_fara_estimare = 0`: fiecare decizie s-a luat pe o estimare
+proaspătă și a trecut de contract.
 
 ## 6. Comparația
-COMPLETAȚI. Tabelul din `rezultate/comparatie.md` și interpretarea lui.
+
+Aceleași cinci scenarii din `date/scenarii.json`, în aceeași ordine, rulate întâi cu regula de
+referință și apoi cu componenta inteligentă (`./6_compara.sh 5`). Seriile: referință
+`20261215_021146`, inteligent `20261215_021443`. Metrica principală a kitului este `marja_min_s`, mai
+mare fiind mai bine, dar întâi decide numărul de sarcini reușite.
+
+| misiune | ordinea (referință) | sarcini (referință) | marja_min_s (referință) | ordinea (inteligent) | sarcini (inteligent) | marja_min_s (inteligent) | mai bun |
+|---|---|---|---|---|---|---|---|
+| 1. al doilea merge mai repede | I1>I2 | 2/2 | 9.4 | I2>I1>I1 | 0/2 | -60.0 | referință (sarcini) |
+| 2. cel vechi e și cel urgent | I1>I2 | 2/2 | 14.5 | I1>I2 | 2/2 | 16.2 | inteligent |
+| 3. același pas, două breșe | I1>I2 | 2/2 | 25.9 | I1>I2 | 1/2 | -60.0 | referință (sarcini) |
+| 4. cel urgent e departe | I1>I2 | 2/2 | 9.8 | I2>I1 | 2/2 | 13.4 | inteligent |
+| 5. trei intruși | I1>I2>I3 | 0/3 | -60.0 | I2>I1>I3 | 3/3 | 7.4 | inteligent (sarcini) |
+
+Pe regula kitului: **componenta inteligentă câștigă 3 misiuni și pierde 2**. Misiuni complete:
+referință 4/5, inteligent 3/5.
+
+**Interpretarea, pe misiuni.** Ordinea aleasă diferă în doar trei dintre cele cinci misiuni: 1, 4 și 5.
+În 2 și 3 ambele reguli au ales același incident primul, deci acolo nu se compară două decizii.
+
+- **Misiunea 5 este câștigul care justifică tot.** I1 intră primul, dar merge cu 0,45 m/s și are 23 s de
+  marjă; I2 intră la 2 s și merge cu 0,95 m/s, cu 4 s de marjă. Regula de referință ia incidentul vechi,
+  adică pe cel lent, iar I2 ajunge la depozit cât timp lup2 se ocupă de I1: `OBIECTIV_COMPROMIS`, misiune
+  `PARTIALA` cu 0/3. Componenta inteligentă citește marjele (I1 23 s, I2 4 s), ia I2 primul și termină
+  3/3. Este exact situația pentru care a fost scrisă.
+- **Misiunea 4, același mecanism, mai calm.** Urgentul este și cel depărtat: marje estimate I1 25 s,
+  I2 11 s. Referința merge I1>I2 și rămâne cu 9,8 s în cel mai rău caz; componenta inversează ordinea și
+  rămâne cu 13,4 s. Ambele termină 2/2, deci câștigul este doar marjă, nu sarcini.
+- **Misiunea 1 este pierderea, și nu din cauza deciziei.** Marjele estimate erau I1 43 s și I2 7 s, deci
+  alegerea lui I2 a fost corectă. Interceptarea lui I2 a căzut însă: UGV-ul a rămas la 5,16 m de el și nu
+  a ajuns în poziția de blocare în 35 s. După acel eșec, I1 ajunsese deja la depozit, track-ul lui s-a
+  pierdut, misiunea l-a reluat o dată, iar reluarea a fost `REFUZAT`, pentru că precondiția cere o
+  amenințare în perimetru, nu una care a ajuns la obiectiv. Nicio decizie nu supraviețuiește unei
+  interceptări de 35 s.
+- **Misiunile 2 și 3 sunt martori, nu rezultate.** În amândouă, ambele reguli au ales `I1>I2`, aceeași
+  ordine, cu același robot propus. Diferența dintre serii măsoară deci variația de la o rulare la alta,
+  nu decizia: la misiunea 2, 1,7 s în plus pentru seria inteligentă, și la misiunea 3 o interceptare
+  căzută (UGV oprit la 4,78 m). Pe regula kitului, una se numără câștig și cealaltă pierdere, dar niciuna
+  nu este meritul sau vina deciziei. Raportez scorul 3-2 așa cum îl calculează scriptul, dar citirea
+  onestă a lui este: **două câștiguri din decizie (4 și 5), o pierdere din interceptare (1) și două
+  martori (2 și 3) care arată cât de mare este variația.**
+
+**Despre celelalte coloane.** Durata medie (46,94 s față de 31,55 s) și drumul parcurs (79,64 m față de
+52,86 m) sunt mai mari la seria inteligentă, dar aproape toată diferența vine din misiunea 1, care a
+durat 101 s din cauza recuperării și a reluării. Nu sunt metrici de merit aici: o misiune care eșuează
+repede are o durată mai bună decât una care insistă. `decizii_fara_estimare` și `propuneri_respinse` sunt
+0 în ambele serii.
+
+**Ce arată comparația în ansamblu.** Pe aceleași scenarii, componenta inteligentă schimbă ordinea doar
+acolo unde incidentul vechi nu este și cel urgent, și exact acolo câștigă: în misiunea 5 salvează
+obiectivul, iar în misiunea 4 crește marja cea mai mică cu 3,6 s. Acolo unde ordinea nu se schimbă, ea
+nu are cum să ajute, iar acolo unde interceptarea cade, pierde indiferent cât de bine a ales. Costul
+regulii naive se vede o singură dată, dar se vede foarte clar: un intruș ajuns la depozit.
 
 ## 7. Ce vine din kit și ce este al vostru; limite
-COMPLETAȚI. Ce am preluat din kit și ce am scris eu; ce nu funcționează încă.
+
+| Din kit, nemodificat | Al meu |
+|---|---|
+| `noduri/saii4.py` (clasele `Misiune` și `Pas`, scrierea CSV-urilor, `ruleaza`), `compara.py`, `_comun.sh`, scripturile `0_verifica.sh` ... `6_compara.sh`, `impacheteaza.sh`, `dovezi/colecteaza.sh` | cele cinci noduri din `noduri/`: `misiune.py`, `pas.py`, `pas_predare.py`, `emulator.py`, `decizie.py` |
+| forma contractului unui pas: precondiții, timp maxim, condiție de succes, stare sigură | scenariile din `date/scenarii.json` și parametrii din `config.sh` |
+| coloanele măsurate și regula de comparație (întâi sarcinile reușite, apoi `marja_min_s`) | toate pachetele `perimeter_defense*` din `ws/src`: lumea FOB-3 și harta, cei doi UGV cu Nav2, urmăritorul, IFF, alocatorul cu modul de blocare, militarii GIR la posturi, panoul de stare |
+| — | intrarea nouă `/c2/tasking` a alocatorului, prin care decizia misiunii chiar schimbă cine pleacă |
+
+Nodul `emulator_posturi.py` din exemplul kitului este șters de `make_p3_kit.sh`: proiectul are propriul
+emulator, cu intruși și detecții, nu cu posturi.
+
+**Limite, ce nu funcționează încă.**
+
+1. **Interceptarea cade în spațiile strâmte.** În rularea din secțiunea 6, patru pași s-au încheiat cu
+   `TIMP_DEPASIT`, cu UGV-ul oprit la 4,78 ... 5,16 m de persoană, în afara conului de blocare. Cauza este
+   că UGV-ul nu reușește să treacă în fața ei printre clădiri. Explicația cea mai probabilă, pe care nu
+   am instrumentat-o cu măsurători proprii, este că punctul de blocare, la 2 m în fața persoanei, cade în
+   zona umflată a unui perete din costmap-ul global (`inflation_radius 1.0`), iar navigația nu îl poate
+   atinge; persoana merge mai departe. Până la commitul
+   `f23e2cd`, UGV-ul o soma și din flanc, deci ea se oprea oricum, dar se oprea într-un loc din care nu
+   mai putea fi ocolită, iar pasul cădea la 4,4 m în loc de 5 m. Compromisul actual, somația numai din
+   fața ei, este mai bun pentru reușitele normale, dar are un preț vizibil: când UGV-ul nu ajunge deloc în
+   față, persoana nu mai este nici oprită, iar în misiunea 5 a regulii de referință asta a costat
+   obiectivul. Soluția corectă nu este un prag, ci alegerea punctului de blocare pe harta de costuri, cu
+   verificarea că Nav2 chiar îl poate atinge; nu a intrat în P3.
+2. **Starea sigură nu este confirmată de fiecare dată.** În seria inteligentă, patru stări sigure
+   cerute au fost raportate `NECONFIRMATA`: de două ori pentru că un UGV era mai aproape de 1,5 m de
+   persoană — de regulă robotul care păzea obiectivul, peste care persoana a mers singură — și de două ori
+   pentru că depozitul rămăsese nepăzit cât timp celălalt robot căuta ținta pierdută. Pasul cere starea
+   sigură, o verifică și raportează onest că nu a fost atinsă, deci contractul nu este încălcat în tăcere,
+   dar reacția nu este completă: ar trebui ca alocatorul să retragă robotul care păzește atunci când
+   persoana ajunge lângă el, nu doar să îl lase pe loc.
+3. **Variația de la o rulare la alta este mare, mai mare decât diferența dintre cele două reguli.**
+   Misiunile 2 și 3 o arată direct: aceeași decizie, aceleași scenarii, iar o interceptare reușește
+   într-o serie și cade în cealaltă. Cu alte cuvinte, un tabel dintr-o singură rulare nu poate decide
+   diferențe de câteva secunde. Pentru o concluzie tare ar fi nevoie de mai multe repetări ale aceleiași
+   serii și de o mediere, ceea ce înseamnă câteva ore de rulare în Gazebo; nu am făcut-o.
+4. **Componenta inteligentă este de nivelul 1.** Alege lacom: cel mai urgent incident acum și cel mai
+   bun UGV pentru el acum. Nu rezolvă atribuirea pe toate perechile (incident, UGV) deodată, deci există
+   situații în care alegerea bună pentru pasul curent strică pasul următor. Pasul următor firesc ar fi o
+   atribuire de tip maximin peste toate perechile, cu aceleași estimări și același contract.
+5. **Restul limitelor de modelare** sunt cele din secțiunea 2 și nu s-au schimbat: intrușii nu intră în
+   costmap-urile Nav2, reacția la somație este binară (se oprește sau nu, nu ocolește), iar predarea se
+   încheie la confirmarea operatorului, fără a măsura escortarea până la celulă.
 
 ## Clipul (opțional)
 COMPLETAȚI.
