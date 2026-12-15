@@ -49,6 +49,7 @@ import os
 import random
 
 from geometry_msgs.msg import Pose
+from rclpy.executors import ExternalShutdownException
 from std_msgs.msg import String, UInt32
 from visualization_msgs.msg import Marker, MarkerArray
 
@@ -371,4 +372,12 @@ class Emulator(EmulatorBaza):
 
 
 if __name__ == '__main__':
-    ruleaza(Emulator)
+    try:
+        ruleaza(Emulator)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass                     # the script that started us is shutting the node down
+    except Exception as e:
+        # The run is over and written by now: the step script tears the context down while
+        # spin() is still in the wait set, and spin then raises. Anything else is a real error.
+        if 'context is not valid' not in str(e):
+            raise
