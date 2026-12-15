@@ -264,6 +264,13 @@ durat 101 s din cauza recuperării și a reluării. Nu sunt metrici de merit aic
 repede are o durată mai bună decât una care insistă. `decizii_fara_estimare` și `propuneri_respinse` sunt
 0 în ambele serii.
 
+**A doua rulare a aceleiași comparații.** Pe exact același cod am rulat `./6_compara.sh 5` încă o
+dată (seriile `20261215_025540` și `20261215_025855`). A ieșit: referință 3/5 misiuni complete,
+inteligent 3/5, iar scorul calculat de script 2 câștigate, 2 pierdute, 1 egală. Tabelul de mai sus,
+3-2, și acesta, 2-2-1, descriu același cod pe aceleași scenarii. Raportez tabelul de mai sus pentru că
+este cel ales înainte de a-l vedea, ca rulare de referință, dar a doua rulare este măsura cinstită a
+cât de mult înseamnă o diferență de o misiune: mai puțin decât zgomotul.
+
 **Ce arată comparația în ansamblu.** Pe aceleași scenarii, componenta inteligentă schimbă ordinea doar
 acolo unde incidentul vechi nu este și cel urgent, și exact acolo câștigă: în misiunea 5 salvează
 obiectivul, iar în misiunea 4 crește marja cea mai mică cu 3,6 s. Acolo unde ordinea nu se schimbă, ea
@@ -284,35 +291,45 @@ emulator, cu intruși și detecții, nu cu posturi.
 
 **Limite, ce nu funcționează încă.**
 
-1. **Interceptarea cade în spațiile strâmte.** În rularea din secțiunea 6, patru pași s-au încheiat cu
-   `TIMP_DEPASIT`, cu UGV-ul oprit la 4,78 ... 5,16 m de persoană, în afara conului de blocare. Cauza este
-   că UGV-ul nu reușește să treacă în fața ei printre clădiri. Explicația cea mai probabilă, pe care nu
-   am instrumentat-o cu măsurători proprii, este că punctul de blocare, la 2 m în fața persoanei, cade în
-   zona umflată a unui perete din costmap-ul global (`inflation_radius 1.0`), iar navigația nu îl poate
-   atinge; persoana merge mai departe. Până la commitul
-   `f23e2cd`, UGV-ul o soma și din flanc, deci ea se oprea oricum, dar se oprea într-un loc din care nu
-   mai putea fi ocolită, iar pasul cădea la 4,4 m în loc de 5 m. Compromisul actual, somația numai din
-   fața ei, este mai bun pentru reușitele normale, dar are un preț vizibil: când UGV-ul nu ajunge deloc în
-   față, persoana nu mai este nici oprită, iar în misiunea 5 a regulii de referință asta a costat
-   obiectivul. Soluția corectă nu este un prag, ci alegerea punctului de blocare pe harta de costuri, cu
-   verificarea că Nav2 chiar îl poate atinge; nu a intrat în P3.
-2. **Starea sigură nu este confirmată de fiecare dată.** În seria inteligentă, patru stări sigure
-   cerute au fost raportate `NECONFIRMATA`: de două ori pentru că un UGV era mai aproape de 1,5 m de
-   persoană — de regulă robotul care păzea obiectivul, peste care persoana a mers singură — și de două ori
-   pentru că depozitul rămăsese nepăzit cât timp celălalt robot căuta ținta pierdută. Pasul cere starea
-   sigură, o verifică și raportează onest că nu a fost atinsă, deci contractul nu este încălcat în tăcere,
-   dar reacția nu este completă: ar trebui ca alocatorul să retragă robotul care păzește atunci când
-   persoana ajunge lângă el, nu doar să îl lase pe loc.
-3. **Variația de la o rulare la alta este mare, mai mare decât diferența dintre cele două reguli.**
-   Misiunile 2 și 3 o arată direct: aceeași decizie, aceleași scenarii, iar o interceptare reușește
-   într-o serie și cade în cealaltă. Cu alte cuvinte, un tabel dintr-o singură rulare nu poate decide
-   diferențe de câteva secunde. Pentru o concluzie tare ar fi nevoie de mai multe repetări ale aceleiași
-   serii și de o mediere, ceea ce înseamnă câteva ore de rulare în Gazebo; nu am făcut-o.
-4. **Componenta inteligentă este de nivelul 1.** Alege lacom: cel mai urgent incident acum și cel mai
+1. **Interceptarea nu reușește de fiecare dată, și știu cât de des.** Pe codul predat am cinci serii
+   de misiuni nominale (`20261215_021146`, `021443`, `025014`, `025540`, `025855`): **46 de sarcini
+   încercate, 33 confirmate**, adică aproape o interceptare din patru nu se încheie, și **14 misiuni
+   complete din 21**. Motivul raportat este aproape mereu `not in block position after 25 s`: pasul
+   expiră cu UGV-ul lângă persoană, dar nu în fața ei.
+2. **Rezultatul pasului este binar, ceea ce arată un mecanism, nu zgomot.** Cele 33 de interceptări
+   reușite se încheie la 1,39 - 2,67 m de persoană, toate în conul de blocare. Căderile se încheie la
+   4,78 - 5,16 m, în afara conului, cu două excepții la 1,41 și 1,91 m, unde robotul ajunsese lângă ea,
+   dar lateral. Între 2,7 și 4,8 m nu există niciun rezultat. Un defect întâmplător ar fi împrăștiat
+   valorile; două stări stabile înseamnă o buclă, nu o eroare de măsură.
+3. **Cauza nu este stabilită, și nu o declar stabilită.** Am verificat pe rezultate trei explicații și
+   le-am infirmat pe toate trei: nu este ținta care se mișcă (la două căderi persoana era oprită de 10
+   și de 20 de secunde, cu punctul de blocare fix), nu este UGV-ul care păzește și ocupă locul (la o
+   cădere starea sigură a confirmat că niciun robot nu era sub 1,5 m de ea), și nu este nici poziția pe
+   hartă (la (5.6, 13.5) interceptarea a reușit, iar la (5.2, 13.5), patruzeci de centimetri mai
+   încolo, a căzut). Ce rămâne de verificat, și nu am apucat, este ce face planificatorul Nav2 în acele
+   25 de secunde: punctul de blocare, la 2 m în fața persoanei pe traseul ei, cade uneori la o jumătate
+   de metru de un perete, unde costul din costmap-ul global (`inflation_radius 1.0`) este mare, iar
+   robotul se oprește pe lângă ea în loc să treacă în fața ei. Ar fi nevoie de jurnalul simulării în
+   timpul unei căderi; a rămas de făcut.
+4. **Variația de la o rulare la alta este mai mare decât diferența dintre cele două reguli.** Aceeași
+   comparație, pe același cod și pe aceleași scenarii, a dat o dată 3 câștiguri la 2 pentru componenta
+   inteligentă și a doua oară 2 la 2 cu o egalitate (secțiunea 6). La nivel de misiune, scenariile 2 și
+   3, unde ambele reguli aleg aceeași ordine, au ieșit o dată amândouă complete și altă dată cu o
+   interceptare căzută. Deci un tabel dintr-o singură rulare nu poate decide diferențe de câteva
+   secunde. Pentru o concluzie tare ar trebui repetată fiecare serie de câteva ori și mediată, ceea ce
+   înseamnă ore de rulare în Gazebo; nu am făcut-o.
+5. **Starea sigură este cerută de fiecare dată, dar nu este confirmată de fiecare dată.** Din 14 stări
+   sigure cerute în cele cinci serii, 7 au fost raportate `NECONFIRMATA`: în 5 cazuri un UGV era mai
+   aproape de 1,5 m de persoană, de regulă chiar robotul care păzea obiectivul, peste care persoana a
+   mers singură, iar în 2 cazuri depozitul rămăsese nepăzit cât timp celălalt robot căuta o țintă
+   pierdută. Contractul nu este încălcat în tăcere, pasul cere starea sigură și raportează onest că nu
+   a fost atinsă, dar reacția nu este completă: ar trebui ca alocatorul să retragă robotul care păzește
+   atunci când persoana ajunge lângă el, și să nu plece amândoi de lângă obiectiv în timpul căutării.
+6. **Componenta inteligentă este de nivelul 1.** Alege lacom: cel mai urgent incident acum și cel mai
    bun UGV pentru el acum. Nu rezolvă atribuirea pe toate perechile (incident, UGV) deodată, deci există
    situații în care alegerea bună pentru pasul curent strică pasul următor. Pasul următor firesc ar fi o
    atribuire de tip maximin peste toate perechile, cu aceleași estimări și același contract.
-5. **Restul limitelor de modelare** sunt cele din secțiunea 2 și nu s-au schimbat: intrușii nu intră în
+7. **Restul limitelor de modelare** sunt cele din secțiunea 2 și nu s-au schimbat: intrușii nu intră în
    costmap-urile Nav2, reacția la somație este binară (se oprește sau nu, nu ocolește), iar predarea se
    încheie la confirmarea operatorului, fără a măsura escortarea până la celulă.
 
