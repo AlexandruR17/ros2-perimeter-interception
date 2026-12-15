@@ -1,0 +1,156 @@
+"""Geometry and timeline of the reinforcement team that comes from outside.
+
+At least one confirmed intruder inside the fence raises the alarm. A van drives
+in along the county road and the access road and stops in front of the main
+gate; a team of soldiers dismounts and walks in line towards the detention
+building; two scouting robots drive around the outside of the fence, one each
+way, to find the breaches the intruders came through, report them and have one
+soldier each hold a breach until it is sealed. A sealed breach lets nobody
+through any more.
+
+The functions here are pure: no ROS, no Gazebo. The node
+(reinforcement_node.py) keeps the clock and the topics, these keep the
+geometry, so both can be read and tested on their own.
+
+The outside of the fence is treated as one loop: a point on it is a single
+number s, the metres walked anticlockwise from the south-west corner at a
+fixed standoff from the fence. Everything the scouts do is then arithmetic on
+s, which is why their search needs no map and no planner.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Optional, Sequence, Tuple
+
+XY = Tuple[float, float]
+
+# Phases of the reinforcement, in the order they happen.
+IDLE = 'idle'             # no alarm: the team is not called
+INBOUND = 'inbound'       # the van is driving in
+DISMOUNT = 'dismount'     # the van has stopped, the team gets out
+ADVANCE = 'advance'       # the soldiers walk to their places
+DONE = 'done'             # every breach that was found is sealed
+
+
+def loop_length(fence_min: XY, fence_max: XY, standoff: float) -> float:
+    """Length of the walk around the outside of the fence, at standoff from it."""
+    w = (fence_max[0] - fence_min[0]) + 2.0 * standoff
+    h = (fence_max[1] - fence_min[1]) + 2.0 * standoff
+    return 2.0 * (w + h)
+
+
+def loop_point(s: float, fence_min: XY, fence_max: XY, standoff: float) -> XY:
+    """The point s metres along the outside loop, anticlockwise from the
+    south-west corner: east along the south side first, then north, west, south."""
+    x0, y0 = fence_min[0] - standoff, fence_min[1] - standoff
+    x1, y1 = fence_max[0] + standoff, fence_max[1] + standoff
+    w, h = x1 - x0, y1 - y0
+    s = s % (2.0 * (w + h))
+    if s <= w:
+        return (x0 + s, y0)
+    s -= w
+    if s <= h:
+        return (x1, y0 + s)
+    s -= h
+    if s <= w:
+        return (x1 - s, y1)
+    return (x0, y1 - (s - w))
+
+
+def loop_coordinate(p: XY, fence_min: XY, fence_max: XY, standoff: float) -> float:
+    """Where a point beside the fence falls on the loop, by its nearest side."""
+    x0, y0 = fence_min[0] - standoff, fence_min[1] - standoff
+    x1, y1 = fence_max[0] + standoff, fence_max[1] + standoff
+    w, h = x1 - x0, y1 - y0
+    x = min(max(p[0], x0), x1)
+    y = min(max(p[1], y0), y1)
+    sides = (                               # (distance to the side, s on the loop)
+        (abs(p[1] - y0), x - x0),                       # south
+        (abs(p[0] - x1), w + (y - y0)),                 # east
+        (abs(p[1] - y1), w + h + (x1 - x)),             # north
+        (abs(p[0] - x0), 2.0 * w + h + (y1 - y)),       # west
+    )
+    return min(sides)[1]
+
+
+def breach_outside(side: str, start: float, end: float, fence_min: XY, fence_max: XY,
+                   standoff: float) -> XY:
+    """The place a scout stands to report a breach: in front of its middle, outside."""
+    middle = (start + end) / 2.0
+    if side == 'north':
+        return (middle, fence_max[1] + standoff)
+    if side == 'south':
+        return (middle, fence_min[1] - standoff)
+    if side == 'east':
+        return (fence_max[0] + standoff, middle)
+    return (fence_min[0] - standoff, middle)
+
+
+def scout_search(start_s: float, breach_s: Sequence[float], length: float,
+                 anticlockwise: bool) -> Optional[Tuple[float, float]]:
+    """The first breach a scout meets and how far it walks to it.
+
+    Returns (s of that breach, metres walked), or None when there is no breach
+    on its side of the base. Both scouts leave the same place and go opposite
+    ways, so each finds the breach that is nearer the way it went, and the one
+    with the shorter walk reports first: no search pattern and no map needed.
+    """
+    best = None
+    for s in breach_s:
+        walked = (s - start_s) % length if anticlockwise else (start_s - s) % length
+        if best is None or walked < best[1]:
+            best = (s, walked)
+    return best
+
+
+def line_abreast(centre: XY, heading: float, count: int, spacing: float) -> List[XY]:
+    """count places side by side across the heading, centred on centre.
+
+    Listed from the right of the heading to the left, so that the order is the
+    same every time and a soldier keeps his place in the line between ticks."""
+    if count <= 0:
+        return []
+    nx, ny = -math.sin(heading), math.cos(heading)
+    first = -(count - 1) / 2.0
+    return [(centre[0] + (first + i) * spacing * nx,
+             centre[1] + (first + i) * spacing * ny) for i in range(count)]
+
+
+def route_progress(route: Sequence[XY], travelled: float) -> Tuple[XY, float]:
+    """Where something is after travelling along a polyline, and the heading there."""
+    if not route:
+        return (0.0, 0.0), 0.0
+    if len(route) == 1:
+        return route[0], 0.0
+    left = max(0.0, travelled)
+    for a, b in zip(route, route[1:]):
+        leg = math.dist(a, b)
+        if leg <= 1e-9:
+            continue
+        if left <= leg:
+            k = left / leg
+            return (a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k), \
+                math.atan2(b[1] - a[1], b[0] - a[0])
+        left -= leg
+    a, b = route[-2], route[-1]
+    return route[-1], math.atan2(b[1] - a[1], b[0] - a[0])
+
+
+def route_speed(route: Sequence[XY], seconds: float) -> float:
+    """Speed that covers the whole route in the given seconds (the van is asked to
+    arrive at the gate at a set second, not to drive at a set speed)."""
+    if seconds <= 0.0:
+        return 0.0
+    return sum(math.dist(a, b) for a, b in zip(route, route[1:])) / seconds
+
+
+def outside_fence(p: XY, fence_min: XY, fence_max: XY, margin: float = 0.0) -> bool:
+    """True when a point is outside the fence by more than margin."""
+    return (p[0] < fence_min[0] - margin or p[0] > fence_max[0] + margin
+            or p[1] < fence_min[1] - margin or p[1] > fence_max[1] + margin)
+
+
+def sealed_breaches(held_since: Dict[str, float], now: float, seal_s: float) -> List[str]:
+    """Breaches a soldier has been holding long enough for them to be sealed."""
+    return sorted(n for n, since in held_since.items() if now - since >= seal_s)
