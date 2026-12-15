@@ -140,7 +140,8 @@ from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense.core import roles
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor, SearchMemory,
                                             block_point, heading_point, in_block_position,
-                                            keep_distance, path_length, retreat_to, should_warn)
+                                            keep_distance, path_length, retreat_to, should_warn,
+                                            walk_in_time)
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec
@@ -689,7 +690,8 @@ class InterceptorAllocatorNode(Node):
             r.eta = 0.0
         his_speed = math.hypot(t.velocity.x, t.velocity.y)
         his_eta = path_length(path) / his_speed if his_speed > self.stop_speed else math.inf
-        speak = should_warn(in_front, d, self.contact_d, his_eta, r.eta, self.warn_lead)
+        walk_in = walk_in_time(me, him, (t.velocity.x, t.velocity.y), self.min_d)
+        speak = should_warn(in_front, walk_in, his_eta, r.eta, self.warn_lead)
         if r.role == RoleAssignment.WARN and speak and now - r.last_warn >= self.warn_period:
             r.last_warn = now
             self.raise_alert(Alert.TYPE_ROBOT_WARNING, Alert.SEVERITY_WARNING, r, t, him,

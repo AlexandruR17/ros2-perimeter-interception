@@ -105,8 +105,9 @@ interceptor_allocator:
     warn_lead: 2.0            # s. A warned intruder stops where he stands, so the UGV warns him once it
                               #   is in his way, not from the flank: stopped beside the UGV, in a narrow
                               #   place between buildings, he cannot be walked around and the block
-                              #   position is never taken. From the flank it speaks only when he would
-                              #   otherwise reach the objective first, with less than warn_lead s to spare.
+                              #   position is never taken. From the flank it speaks only with less than
+                              #   warn_lead s left: before he walks closer than min_distance, where no
+                              #   block counts any more, or before he reaches the objective first.
     min_distance: 1.5         # m, never closer to the intruder
     block_standoff: 2.0       # m in front of him on his way to the objective
     block_cone_deg: 45.0      # half angle of the blocking cone around his way
