@@ -80,7 +80,7 @@ alocatorul își alegea singur cea mai urgentă țintă și ignora alegerea coor
 | Element | Simulat (Gazebo / Nav2) | Emulat (nod, ce publică) | Exclus |
 |---|---|---|---|
 | UGV-urile LUP-2, LUP-3 | Gazebo Harmonic, tracțiune diferențială, lidar 2D, Nav2 + AMCL pe harta bazei | zgomotul odometriei (`odom_noise`) | al treilea UGV, robotul de transport |
-| Baza FOB-3 | gardul, breșele, clădirile, depozitul (lumea și harta din `perimeter_defense_world`) | — | decorul exterior detaliat (`quality:=low`) |
+| Baza FOB-3 | gardul, breșele, clădirile, depozitul, plus decorul (stâlpi de iluminat, poarta cu gheretă și barieră, parapeți, camioane parcate, antene, rezervoare), toate din `perimeter_defense_world` | — | relieful și vegetația detaliată; decorul are numai parte vizuală, fără coliziuni, ca să nu schimbe harta |
 | Intrușii (2–3 pe misiune) | — | `noduri/emulator.py`: trasee A* de la breșă la depozit, viteze din `date/scenarii.json`; merg toți în același timp; nu trec prin UGV-ul aflat în fața lor | actorii animați din Gazebo; intrușii ca obstacole în costmap-urile Nav2 |
 | Detecția persoanelor | — | `noduri/emulator.py`: `/perimeter/detections` (`DetectionArray`, reperul `map`, 10 Hz, zgomot 0,10 m) | senzorul de gard, detectorul lidar |
 | **Sursa de informație a deciziei** | — | pozițiile și vitezele estimate de `tracker` (filtru Kalman peste detecțiile cu zgomot) și pozițiile proprii ale UGV-urilor din `/fleet/transponders` (eroare circa 1 m) | — |
@@ -89,7 +89,7 @@ alocatorul își alegea singur cea mai urgentă țintă și ignora alegerea coor
 | Militarii GIR-1 ... GIR-5 | actori în Gazebo, ficși la posturile din `zones.yaml`, cu transponder și rapoarte radio (`soldier_controller`); pleacă doar când un UGV în contact cere personal, iar cel mai apropiat liber este trimis | poziția intrușilor pe care îi văd: `/sim/actors/<id>/pose`, de la emulator, pentru că intrușii nu sunt actori | cei trei soldați în patrulare (`soldiers:=false`) |
 | Confirmarea operatorului | — | `noduri/pas_predare.py` publică `HANDOVER T<id>` pe `/c2/ack` în numele operatorului (`confirmare:=auto`); cu `confirmare:=manual` o dă un om | interfața grafică a operatorului |
 | Legătura radio | canalul radio simulat (`radio_channel`), monitorul de legătură la bord | — | bruiajul |
-| Echipa de intervenție din afara bazei (opțională, `INTERVENTIE=true`) | — | `reinforcement`: sirena (`/base/siren`), duba care intră pe drumul de acces și oprește în fața porții la secunda 30, trei militari care coboară în linie și intră pe poartă, doi roboți de cercetare care caută breșele pe o pistă la 1 m în afara gardului, raportează breșa găsită și cer un militar care o păzește până la fixare (`/perimeter/sealed`) | duba și militarii ca modele și actori în Gazebo; planificare Nav2 pentru cei doi cercetași |
+| Echipa de intervenție din afara bazei (opțională, `INTERVENTIE=true`) | duba, cei doi cercetași (modele cu tracțiune diferențială) și cei trei militari (actori animați) sunt corpuri în Gazebo, iar nodul le citește pozițiile din simulare, nu le presupune | `reinforcement`: sirena (`/base/siren`), duba care intră pe drumul de acces și oprește în fața porții la secunda 30, trei militari care coboară în linie și intră pe poartă, doi roboți de cercetare care caută breșele pe o pistă la 1 m în afara gardului, raportează breșa găsită și cer un militar care o păzește până la fixare (`/perimeter/sealed`) | planificarea Nav2: duba și cercetașii merg pe geometria fixă din `reinforcement.py`, nu pe plan, ca să nu mai pun trei stive Nav2 pe aceeași mașină |
 | Escortarea la celulă | militarul care a preluat persoana pleacă spre clădirea de detenție, apoi se întoarce la postul lui | — | starea `detained` nu este măsurată: sarcina se încheie la predare |
 
 Valorile adevărate (pozițiile reale ale intrușilor, timpii lor până la depozit) sunt publicate de
@@ -375,6 +375,16 @@ nu s-au schimbat când am pus plasele, fiindcă UGV-ul fusese dimensionat de la 
 antene, rezervoare): are numai parte vizuală, cu bitul de vizibilitate care îl ascunde de lidare, și
 nicio coliziune, deci nu schimbă nici harta, nici planificarea, nici timpii măsurați.
 
+Fundalul aerian din RViz și din panou este o imagine randată din lumea Gazebo, păstrată gata făcută în
+`ws/src/perimeter_defense_world/maps/`, pentru că randarea ei cere Gazebo pornit. Dacă se schimbă ceva
+în lume și se vrea fundalul la zi, se reface cu Gazebo instalat:
+
+```bash
+cd ~/p3_rizea_marian_alexandru/ws/src/perimeter_defense_world
+ros2 run perimeter_defense_world render_ortho --variant day --out maps/fob3_ortho_day.png
+ros2 run perimeter_defense_world render_ortho --variant night --out maps/fob3_ortho_night.png
+```
+
 **Limite, ce nu funcționează încă.**
 
 1. **Interceptarea nu reușește de fiecare dată, și știu cât de des.** Pe codul predat am cinci serii
@@ -420,4 +430,5 @@ nicio coliziune, deci nu schimbă nici harta, nici planificarea, nici timpii mă
    încheie la confirmarea operatorului, fără a măsura escortarea până la celulă.
 
 ## Clipul (opțional)
-COMPLETAȚI.
+Nu am atașat clip. Totul se vede rulând pașii din secțiunea 3: `./1_mediu.sh` deschide Gazebo și
+RViz, iar `./4_misiune.sh 1` arată o misiune întreagă în jur de un minut.
