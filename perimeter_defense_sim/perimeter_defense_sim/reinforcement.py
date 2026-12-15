@@ -165,6 +165,26 @@ def line_abreast(centre: XY, heading: float, count: int, spacing: float) -> List
              centre[1] + (first + i) * spacing * ny) for i in range(count)]
 
 
+def entity(name: str) -> str:
+    """The name a body carries in Gazebo, from the name it carries on the board.
+
+    Gazebo transport is stricter about topic names than a call sign is: INT-1 on the
+    operator's board is int1 in the world, so that /actor/int1/cmd_vel is a topic that
+    certainly exists wherever this runs.
+    """
+    return ''.join(c for c in name.lower() if c.isalnum())
+
+
+def gate_stop(fence_min: XY, gate_from: float, gate_to: float, standoff: float) -> XY:
+    """Where the van stops: on the access road, in front of the middle of the closed gate."""
+    return ((gate_from + gate_to) / 2.0, fence_min[1] - 2.0 * standoff)
+
+
+def dismount_places(stop: XY, count: int, spacing: float, back: float = 1.5) -> List[XY]:
+    """Where the team lines up behind the van, across the road, facing the gate."""
+    return line_abreast((stop[0], stop[1] - back), math.pi / 2.0, count, spacing)
+
+
 def route_progress(route: Sequence[XY], travelled: float) -> Tuple[XY, float]:
     """Where something is after travelling along a polyline, and the heading there."""
     if not route:
@@ -191,6 +211,40 @@ def route_speed(route: Sequence[XY], seconds: float) -> float:
     if seconds <= 0.0:
         return 0.0
     return sum(math.dist(a, b) for a, b in zip(route, route[1:])) / seconds
+
+
+def chase(position: XY, goal: XY, speed: float, gain: float = 1.5) -> XY:
+    """World-frame velocity that walks somebody from where he is onto where he should be.
+
+    The actor in Gazebo is driven by a velocity, not placed, so it drifts away from the
+    geometry the node keeps. This pulls it back: the node stays the one that decides where
+    the man is, and the body in the world follows it.
+    """
+    dx, dy = goal[0] - position[0], goal[1] - position[1]
+    d = math.hypot(dx, dy)
+    if d < 1e-3:
+        return (0.0, 0.0)
+    v = min(speed, gain * d)
+    return (dx / d * v, dy / d * v)
+
+
+def drive_to(pose: Tuple[float, float, float], goal: XY, max_v: float, max_w: float,
+             gain_v: float = 1.2, gain_w: float = 2.5, stop_m: float = 0.2) -> Tuple[float, float]:
+    """Forward speed and turn rate that take a differential drive vehicle to a point.
+
+    It turns towards the point and drives as much of its speed as it is facing it: wide of
+    the mark it turns almost on the spot, in line with it it drives straight. Returns zero
+    once it is there, so a vehicle that has arrived stands still instead of hunting.
+    """
+    x, y, yaw = pose
+    dx, dy = goal[0] - x, goal[1] - y
+    d = math.hypot(dx, dy)
+    if d <= stop_m:
+        return (0.0, 0.0)
+    err = math.atan2(math.sin(math.atan2(dy, dx) - yaw), math.cos(math.atan2(dy, dx) - yaw))
+    w = max(-max_w, min(max_w, gain_w * err))
+    v = max(0.0, math.cos(err)) * max(-max_v, min(max_v, gain_v * d))
+    return (v, w)
 
 
 def outside_fence(p: XY, fence_min: XY, fence_max: XY, margin: float = 0.0) -> bool:

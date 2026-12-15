@@ -24,6 +24,8 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from perimeter_defense_sim.actors import actor_sdf
+from perimeter_defense_sim.reinforcement import dismount_places, gate_stop
+from perimeter_defense_sim.vehicles import vehicle_sdf
 from perimeter_defense_world.geometry import load_layout
 
 
@@ -61,6 +63,7 @@ def _gazebo(context, *args, **kwargs):
     lite = LaunchConfiguration('quality').perform(context).lower() == 'low'
     world = os.path.join(world_pkg, 'worlds', f'fob3_{variant}{"_lite" if lite else ""}.sdf')
     actors = _actors_sdf(LaunchConfiguration('actors').perform(context))
+    vehicles = _vehicles_sdf(LaunchConfiguration('vehicles').perform(context))
     # With a clock_period longer than the physics step the ROS clock comes from the
     # ClockThrottle system (perimeter_defense_gz_plugins), see _world_bridge.
     period = float(LaunchConfiguration('clock_period').perform(context))
@@ -70,7 +73,7 @@ def _gazebo(context, *args, **kwargs):
     # Actors are part of the world file: actors spawned while the sensors'
     # rendering scene is still loading are not visible to the lidars.
     with open(world, 'r', encoding='utf-8') as f:
-        sdf = f.read().replace('  </world>', clock + actors + '\n  </world>')
+        sdf = f.read().replace('  </world>', clock + actors + vehicles + '\n  </world>')
     fd, world = tempfile.mkstemp(prefix='fob3_scenario_', suffix='.sdf')
     with os.fdopen(fd, 'w') as f:
         f.write(sdf)
@@ -86,18 +89,61 @@ def _gazebo(context, *args, **kwargs):
     )]
 
 
+def _reinforcement_pose(layout, name: str) -> tuple:
+    """Where one soldier of the reinforcement team waits: on the road behind the van.
+
+    The same places the node lines them up on (reinforcement.dismount_places), so that the
+    actor is standing exactly where the team forms when the van stops.
+    """
+    g = layout.surroundings.get('main_gate') or {}
+    stop = gate_stop(layout.fence_min, float(g.get('from', 18.5)), float(g.get('to', 21.5)), 1.0)
+    places = dismount_places(stop, 3, 1.2)
+    k = int(''.join(c for c in name if c.isdigit()) or 1) - 1
+    x, y = places[k % len(places)]
+    return x, y, math.pi / 2.0                     # facing the gate
+
+
+def _vehicles_sdf(spec: str) -> str:
+    """'name:kind,name:kind' -> model SDF elements, parked where they set off from.
+
+    kind is van or scout. They start on the county road, west of the base, the van on the
+    road and the scouts beside it, which is where the node starts them from as well.
+    """
+    if not spec.strip():
+        return ''
+    layout = load_layout()
+    sur = layout.surroundings
+    road_y = float((sur.get('county_road') or {}).get('y', -7.0))
+    start_x = float((sur.get('bounds') or {}).get('min', [-40.0])[0]) / 2.0
+    out = []
+    side = 1.0
+    for item in [s for s in spec.split(',') if s.strip()]:
+        name, kind = item.strip().split(':')
+        if kind == 'van':
+            x, y = start_x, road_y
+        else:
+            x, y = start_x, road_y + 2.6 * side
+            side = -side
+        out.append(vehicle_sdf(kind, name, x, y, 0.0))
+    return '\n'.join(out)
+
+
 def _actors_sdf(spec: str) -> str:
     """'name:spawn,name:spawn' -> actor SDF elements.
 
-    spawn is a key of intruder_spawns (facing the objective), or 'soldier' for
-    a soldier of zones.yaml (at the start of his route, facing along it).
+    spawn is a key of intruder_spawns (facing the objective), 'soldier' for a soldier of
+    zones.yaml (at the start of his route, facing along it), or 'reinforcement' for one of
+    the team that comes from outside (on the road behind where the van stops).
     """
     layout = load_layout()
     tx, ty = layout.objective_target
     out = []
     for item in [s for s in spec.split(',') if s.strip()]:
         name, spawn = item.strip().split(':')
-        if spawn == 'soldier':
+        if spawn == 'reinforcement':
+            x, y, yaw = _reinforcement_pose(layout, name)
+            sdf = actor_sdf(name, x, y, yaw, skin='soldier')
+        elif spawn == 'soldier':
             route = layout.soldiers[name].route
             (x, y), (nx, ny) = route[0], route[1]
             sdf = actor_sdf(name, x, y, math.atan2(ny - y, nx - x), skin='soldier')
@@ -154,6 +200,9 @@ def generate_launch_description() -> LaunchDescription:
                               description='s of simulation time between two ROS /clock messages'),
         DeclareLaunchArgument('actors', default_value='',
                               description='scenario actors, "name:spawn,name:spawn"'),
+        DeclareLaunchArgument('vehicles', default_value='',
+                              description='reinforcement vehicles, "name:kind,name:kind" '
+                                          '(kind: van or scout)'),
         # Gazebo transport on the loopback interface only: its multicast discovery on the
         # network interfaces is unreliable on WSL2 and could delay the robot spawn service by
         # tens of seconds. Everything runs on one machine. An exported GZ_IP is kept.

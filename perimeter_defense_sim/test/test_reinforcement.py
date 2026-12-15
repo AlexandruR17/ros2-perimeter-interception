@@ -2,8 +2,9 @@
 
 import math
 
-from perimeter_defense_sim.reinforcement import (Walker, breach_outside, fence_crossing,
-                                                 line_abreast, loop_coordinate,
+from perimeter_defense_sim.reinforcement import (Walker, breach_outside, chase, drive_to,
+                                                 entity, fence_crossing, line_abreast,
+                                                 loop_coordinate,
                                                  loop_length, loop_point, outside_fence,
                                                  route_progress, route_speed, scout_search,
                                                  sealed_breaches, walk_limit)
@@ -130,3 +131,36 @@ def test_a_sealed_breach_does_not_stop_whoever_is_already_inside():
 def test_an_intruder_whose_breach_is_not_sealed_walks_the_whole_route():
     assert walk_limit(40.0, 0.0, 1.2, {'west'}, 'north') == 40.0
     assert walk_limit(40.0, 0.0, 1.2, set(), 'north') == 40.0
+
+
+def test_chase_pulls_a_body_back_onto_the_geometry_and_stops_there():
+    vx, vy = chase((0.0, 0.0), (3.0, 4.0), speed=2.0)
+    assert abs(math.hypot(vx, vy) - 2.0) < 1e-6            # full speed while it is far
+    assert abs(vx / vy - 3.0 / 4.0) < 1e-9                 # straight at it
+    assert chase((5.0, 5.0), (5.0, 5.0), 2.0) == (0.0, 0.0)
+    slow, _ = chase((0.0, 0.0), (0.1, 0.0), speed=2.0)     # close by, it eases off
+    assert 0.0 < slow < 2.0
+
+
+def test_drive_to_turns_before_it_drives():
+    v, w = drive_to((0.0, 0.0, 0.0), (0.0, 5.0), max_v=2.0, max_w=1.0)
+    assert w > 0.0 and v < 0.1                              # the goal is to its left: turn
+    v, w = drive_to((0.0, 0.0, 0.0), (5.0, 0.0), max_v=2.0, max_w=1.0)
+    assert v > 1.9 and abs(w) < 1e-9                        # straight ahead: drive
+    assert drive_to((5.0, 5.0, 0.0), (5.05, 5.0), 2.0, 1.0) == (0.0, 0.0)   # arrived
+
+
+def test_drive_to_reaches_the_point_it_is_given():
+    """Ten seconds of the same controller, integrated: it gets there and stays."""
+    x, y, yaw = 0.0, 0.0, 0.0
+    for _ in range(1000):
+        v, w = drive_to((x, y, yaw), (6.0, -4.0), max_v=2.0, max_w=2.0)
+        yaw += w * 0.01
+        x += v * math.cos(yaw) * 0.01
+        y += v * math.sin(yaw) * 0.01
+    assert math.dist((x, y), (6.0, -4.0)) < 0.25
+
+
+def test_entity_names_are_safe_for_gazebo_topics():
+    assert entity('INT-1') == 'int1' and entity('CRC-2') == 'crc2' and entity('duba') == 'duba'
+    assert all(c.isalnum() for c in entity('INT-1'))

@@ -50,7 +50,7 @@ import subprocess
 from typing import Dict, List, Optional, Tuple
 
 import rclpy
-from geometry_msgs.msg import Point
+from geometry_msgs.msg import Point, Pose, Twist, Vector3
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from ament_index_python.packages import get_package_share_directory
@@ -60,13 +60,26 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 from perimeter_defense_msgs.msg import Track, TrackArray
 from perimeter_defense_sim.reinforcement import (ADVANCE, DISMOUNT, DONE, IDLE, INBOUND, Walker,
-                                                 breach_outside, line_abreast, loop_coordinate,
+                                                 breach_outside, dismount_places, gate_stop,
+                                                 chase, drive_to, entity, line_abreast,
+                                                 loop_coordinate,
                                                  loop_length, loop_point, outside_fence,
                                                  route_progress, route_speed, scout_search,
                                                  sealed_breaches)
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
+
+
+def xy_of(p: Pose) -> XY:
+    return (p.position.x, p.position.y)
+
+
+def pose_of(p: Pose) -> Tuple[float, float, float]:
+    """(x, y, yaw) of a pose, the yaw straight out of the quaternion."""
+    q = p.orientation
+    return (p.position.x, p.position.y,
+            math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)))
 
 
 class Reinforcement(Node):
@@ -89,6 +102,8 @@ class Reinforcement(Node):
         p('siren_audio', True)             # play the alarm out loud as well
         p('siren_sound', '')               # a wav file of your own; empty means the one in the
                                            #   package, sounds/siren.wav, written by make_siren.py
+        p('gazebo', True)                  # drive the bodies in the world as well as the markers
+        p('convoy_spacing', 2.6)           # m between the van and a scout on the road
         p('report_period_s', 5.0)          # s between two reports about the same intruder
         p('reset_topic', '/saii4/rulare')  # a new run of the exercise is announced here: the team
                                            #   stands down and the breaches are open again
@@ -106,6 +121,21 @@ class Reinforcement(Node):
         self.sealed_pub = self.create_publisher(String, '/perimeter/sealed', latched)
         self.marker_pub = self.create_publisher(MarkerArray, '/reinforcement/markers', 10)
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
+        # The bodies in Gazebo: three soldiers as animated actors and three vehicles on
+        # wheels. The node stays the one that decides where everybody is; these follow it
+        # (chase and drive_to), so the geometry and the markers never depend on the physics.
+        self.names = [entity(f'INT-{i + 1}') for i in range(max(1, int(self.g('team_size'))))]
+        self.cars = [entity(n) for n in ('duba', 'CRC-1', 'CRC-2')]
+        self.actor_cmd, self.car_cmd = {}, {}
+        self.actor_pose, self.car_pose = {}, {}
+        for n in self.names:
+            self.actor_cmd[n] = self.create_publisher(Vector3, f'/actor/{n}/cmd_vel', 10)
+            self.create_subscription(Pose, f'/sim/actors/{n}/pose',
+                                     lambda m, n=n: self.actor_pose.__setitem__(n, xy_of(m)), 10)
+        for n in self.cars:
+            self.car_cmd[n] = self.create_publisher(Twist, f'/model/{n}/cmd_vel', 10)
+            self.create_subscription(Pose, f'/model/{n}/pose',
+                                     lambda m, n=n: self.car_pose.__setitem__(n, pose_of(m)), 10)
         # One exercise is several missions, one after another, and the base is put back as it was
         # between them. Without this the breaches sealed in one mission would still be sealed when
         # the next one starts, and its intruders would be stopped at the fence before anything
@@ -172,13 +202,16 @@ class Reinforcement(Node):
         return self.get_clock().now().nanoseconds * 1e-9
 
     # -- the places it drives and walks to ------------------------------------
+    def gate(self) -> Tuple[float, float]:
+        g = self.layout.surroundings.get('main_gate') or {}
+        return float(g.get('from', 18.5)), float(g.get('to', 21.5))
+
     def gate_x(self) -> float:
-        gate = self.layout.surroundings.get('main_gate') or {}
-        return (float(gate.get('from', 18.5)) + float(gate.get('to', 21.5))) / 2.0
+        a, b = self.gate()
+        return (a + b) / 2.0
 
     def gate_stop(self) -> XY:
-        """Where the van stops: on the access road, in front of the closed gate."""
-        return (self.gate_x(), self.fmin[1] - 2.0 * self.standoff)
+        return gate_stop(self.fmin, *self.gate(), self.standoff)
 
     def van_route(self) -> List[XY]:
         """In from the west on the county road, then up the access road to the gate."""
@@ -212,6 +245,12 @@ class Reinforcement(Node):
         self.phase = INBOUND
         self.van = Walker('duba', self.van_route()[0], 0.0)
         self.van.job = 'in drum spre poarta'
+        # The two scouts drive in beside the van and leave it at the gate. They are real
+        # vehicles in the world, so they cannot appear at the gate out of nothing.
+        self.scouts = [Walker(n, self.beside_van(side), float(self.g('scout_speed')))
+                       for n, side in (('CRC-1', 1.0), ('CRC-2', -1.0))]
+        for w in self.scouts:
+            w.job = 'vine cu duba'
         self.siren_on = True
         self.siren_pub.publish(String(data='on'))
         self.keep_sounding()
@@ -302,10 +341,18 @@ class Reinforcement(Node):
         self.report_outside(now)
         self.publish(now, t)
 
+    def beside_van(self, side: float) -> XY:
+        """A place next to the van, across the way it is pointing."""
+        p, h = self.van.position, self.van.heading
+        off = float(self.g('convoy_spacing')) * side
+        return (p[0] - math.sin(h) * off, p[1] + math.cos(h) * off)
+
     def drive_van(self, t: float) -> None:
         route = self.van_route()
         speed = route_speed(route, float(self.g('van_arrival_s')))
         self.van.position, self.van.heading = route_progress(route, speed * t)
+        for w, side in zip(self.scouts, (1.0, -1.0)):
+            w.position, w.heading = self.beside_van(side), self.van.heading
         if t >= float(self.g('van_arrival_s')):
             self.dismount()
 
@@ -315,7 +362,7 @@ class Reinforcement(Node):
         self.van.position, self.van.job = stop, 'oprita la poarta'
         count = max(1, int(self.g('team_size')))
         spacing = float(self.g('team_spacing'))
-        places = line_abreast((stop[0], stop[1] - 1.5), math.pi / 2.0, count, spacing)
+        places = dismount_places(stop, count, spacing)
         entry = self.layout.detention.entry if self.layout.detention \
             else self.layout.objective_target
         posts = line_abreast(entry, math.pi / 2.0, count, spacing)
@@ -329,11 +376,9 @@ class Reinforcement(Node):
         coords = {br.name: loop_coordinate(
             breach_outside(br.side, br.start, br.end, self.fmin, self.fmax, self.standoff),
             self.fmin, self.fmax, self.standoff) for br in self.layout.breaches}
-        self.scouts = []
-        for name, anticlockwise in (('CRC-1', True), ('CRC-2', False)):
-            w = Walker(name, stop, float(self.g('scout_speed')))
+        for w, anticlockwise in zip(self.scouts, (True, False)):
+            name = w.name
             w.job = 'cauta bresa'
-            self.scouts.append(w)
             found = scout_search(start_s, list(coords.values()), self.loop_n, anticlockwise)
             if found is None:
                 self.scout_target[name] = None
@@ -458,6 +503,26 @@ class Reinforcement(Node):
             'brese_gasite': sorted(self.found), 'brese_fixate': list(self.sealed),
         })))
         self.marker_pub.publish(MarkerArray(markers=self.markers(now)))
+        if bool(self.g('gazebo')):
+            self.drive_bodies()
+
+    def drive_bodies(self) -> None:
+        """Send the bodies in the world after the places the node has them in."""
+        for w in self.team:
+            pub, seen = self.actor_cmd.get(entity(w.name)), self.actor_pose.get(entity(w.name))
+            if pub is None or seen is None:
+                continue
+            vx, vy = chase(seen, w.position, w.speed)
+            pub.publish(Vector3(x=vx, y=vy, z=0.0))
+        for w in [self.van] + self.scouts:
+            pub, seen = self.car_cmd.get(entity(w.name)), self.car_pose.get(entity(w.name))
+            if pub is None or seen is None:
+                continue
+            fast = w is self.van
+            v, om = drive_to(seen, w.position, 8.0 if fast else 3.0, 1.6 if fast else 2.5)
+            t = Twist()
+            t.linear.x, t.angular.z = v, om
+            pub.publish(t)
 
     def markers(self, now: float) -> List[Marker]:
         out: List[Marker] = self.siren_markers(now)

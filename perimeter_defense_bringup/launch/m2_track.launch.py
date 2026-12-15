@@ -84,6 +84,13 @@ def _launch(context, *args, **kwargs):
     # /sim/actors/<name>/pose and /sim/actors/<name>/state, the topics the soldier reads.
     emulated_names = [n for n in g('emulated_intruders').split(',') if n]
     actors = ','.join([f'{i}:north_breach' for i in intruders] + [f'{s}:soldier' for s in soldiers])
+    # The reinforcement team that comes from outside: three soldiers on foot and three
+    # vehicles, all of them real bodies in the world (see reinforcement.launch.py).
+    reinforcement = g('reinforcement').lower() == 'true'
+    team = ['int1', 'int2', 'int3'] if reinforcement else []
+    if team:
+        actors = ','.join([a for a in [actors] if a] + [f'{s}:reinforcement' for s in team])
+    vehicles = 'duba:van,crc1:scout,crc2:scout' if reinforcement else ''
     # Transport UGVs take captured persons over (not with soldiers, who escort them).
     transports = [] if soldiers else [t for t in g('transports').split(',') if t and t != 'none']
     fleet = robots + transports
@@ -93,7 +100,8 @@ def _launch(context, *args, **kwargs):
         SetEnvironmentVariable('GZ_IP', os.environ.get('GZ_IP', '127.0.0.1')),
         include('world.launch.py', {'world_variant': g('world_variant'), 'headless': g('headless'),
                                     'headless_rendering': g('headless_rendering'),
-                                    'quality': g('quality'), 'actors': actors}),
+                                    'quality': g('quality'), 'actors': actors,
+                                    'vehicles': vehicles}),
         TimerAction(period=3.0, actions=[
             *[include('robot.launch.py', {'robot': r, 'enable_camera': g('enable_camera'),
                                           'patrol_route': patrol_route, 'lidar_rate': g('lidar_rate'),
@@ -138,15 +146,11 @@ def _launch(context, *args, **kwargs):
     if radio:
         actions.append(Node(package='perimeter_defense_sim', executable='radio_channel', name='radio_channel',
                             parameters=[{'use_sim_time': True, 'robots': robots}], output='screen'))
-    if g('reinforcement').lower() == 'true':
+    if reinforcement:
         # The team that comes from outside the base once an intruder is confirmed inside it.
         # Off by default: it changes nothing the exercise measures, so turn it on to see it.
-        reinforcement_params = os.path.join(
-            get_package_share_directory('perimeter_defense_sim'), 'config', 'reinforcement.yaml')
-        actions.append(Node(package='perimeter_defense_sim', executable='reinforcement',
-                            name='reinforcement', output='screen',
-                            parameters=[reinforcement_params, {'use_sim_time': True,
-                                                               'enabled': True}]))
+        actions.append(TimerAction(period=4.0, actions=[
+            include('reinforcement.launch.py', {'team': ','.join(team)})]))
     if not contain:
         actions.append(LogInfo(msg='engagement:=capture: the UGVs capture and escort (earlier behaviour)'))
     if g('dashboard').lower() == 'true':
