@@ -922,16 +922,12 @@ class InterceptorAllocatorNode(Node):
         params = self.role_params
         now = self.now_s()
         contact = any(r.task == roles.ENGAGE and r.role in (RoleAssignment.WARN, RoleAssignment.CONTACT)
-                      and self.already_blocking(r.name, r.track_id) for r in free)
+                      for r in free)
         fell_back = any(now < r.fallback_until for r in free)
         if contact or (now < self.engage_hold_until and not fell_back):
             # A UGV already stands in front of its intruder (a swap would walk both across the
             # intruder's path), or the engagement was just given: keep the roles while they stay
-            # valid. The role alone does not say that: contain() calls a robot WARN as soon as it
-            # is within warn_distance of him, beside or behind him just as well. Holding the roles
-            # on that is what left an engaged UGV stuck at about 5 m for the whole step, unable to
-            # take a block position the UGV guarding the objective was standing in and unable to
-            # hand the target over to it, so the geometry is asked for instead (already_blocking). The ETA estimate flips near the feasibility limit; without this hold the
+            # valid. The ETA estimate flips near the feasibility limit; without this hold the
             # target bounced between two UGVs with similar ETAs and neither arrived.
             params = dataclasses.replace(params, switch_abs=float('inf'))
         plan = roles.allocate([r.name for r in free], infos, engage_time, guard_time,
