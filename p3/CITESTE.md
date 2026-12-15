@@ -89,6 +89,7 @@ alocatorul își alegea singur cea mai urgentă țintă și ignora alegerea coor
 | Militarii GIR-1 ... GIR-5 | actori în Gazebo, ficși la posturile din `zones.yaml`, cu transponder și rapoarte radio (`soldier_controller`); pleacă doar când un UGV în contact cere personal, iar cel mai apropiat liber este trimis | poziția intrușilor pe care îi văd: `/sim/actors/<id>/pose`, de la emulator, pentru că intrușii nu sunt actori | cei trei soldați în patrulare (`soldiers:=false`) |
 | Confirmarea operatorului | — | `noduri/pas_predare.py` publică `HANDOVER T<id>` pe `/c2/ack` în numele operatorului (`confirmare:=auto`); cu `confirmare:=manual` o dă un om | interfața grafică a operatorului |
 | Legătura radio | canalul radio simulat (`radio_channel`), monitorul de legătură la bord | — | bruiajul |
+| Echipa de intervenție din afara bazei (opțională, `INTERVENTIE=true`) | — | `reinforcement`: sirena (`/base/siren`), duba care intră pe drumul de acces și oprește în fața porții la secunda 30, trei militari care coboară în linie și intră pe poartă, doi roboți de cercetare care caută breșele pe o pistă la 1 m în afara gardului, raportează breșa găsită și cer un militar care o păzește până la fixare (`/perimeter/sealed`) | duba și militarii ca modele și actori în Gazebo; planificare Nav2 pentru cei doi cercetași |
 | Escortarea la celulă | militarul care a preluat persoana pleacă spre clădirea de detenție, apoi se întoarce la postul lui | — | starea `detained` nu este măsurată: sarcina se încheie la predare |
 
 Valorile adevărate (pozițiile reale ale intrușilor, timpii lor până la depozit) sunt publicate de
@@ -97,6 +98,19 @@ misiuni. Testul `test_no_ground_truth.py` din pachet verifică faptul că noduri
 proiectului nu se abonează la aceste topicuri.
 
 ## 3. Cum se rulează
+
+**De ce are nevoie mașina.** ROS 2 Jazzy, Gazebo Harmonic și Nav2, ca la curs, plus dependențele
+declarate în `package.xml`-urile din `ws/src` (`python3-pil`, `python3-scipy`, `python3-numpy`,
+`python3-yaml`), instalate o dată cu:
+
+```bash
+cd ws && rosdep install --from-paths src --ignore-src -y
+```
+
+Pe o mașină fără Gazebo (un container ROS simplu, o verificare în care se citește doar codul) cele
+zece pachete se compilează oricum: `perimeter_defense_gz_plugins` anunță printr-un avertisment CMake
+că nu construiește cele două plugin-uri și compilarea continuă. Nodurile, fișierele de lansare și
+testele unitare merg; simularea propriu-zisă, nu.
 
 Pașii standard. `1_mediu.sh` compilează singur pachetele din `ws/src` la prima pornire (circa 2 minute),
 apoi pornește lumea FOB-3, cei doi UGV cu Nav2 și militarii GIR. Lăsați T1 deschis cât lucrați.
@@ -132,6 +146,20 @@ Două lucruri specifice acestui proiect:
 
 O misiune nominală cu două sarcini durează circa două minute, din care pregătirea (readucerea ambilor
 UGV în patrulare) poate lua singură până la un minut.
+
+- **Echipa de intervenție din afara bazei**, care pleacă atunci când primul intrus este confirmat în
+  interiorul gardului, este stinsă implicit și se pornește cu `INTERVENTIE=true ./1_mediu.sh`. Este
+  stinsă implicit pentru că fixarea unei breșe schimbă chiar scenariile pe care s-au făcut măsurătorile
+  (intrusul I3 din misiunea 5 intră la 20 s de la alarmă, printr-o breșă care până atunci poate fi
+  fixată), deci rulările din `rezultate/` sunt făcute fără ea. Nodul citește pistele și scrie numai pe
+  topicurile lui: nu dă alerte, nu dă sarcini și nu atinge flota măsurată.
+
+**Dacă rulați din nou comparația, cifrele nu vor coincide cu tabelul de mai jos.** Nu este o scăpare,
+este măsurat: aceleași cinci misiuni, pe exact același cod și pe aceeași mașină, au dat întâi 3
+câștigate / 2 pierdute și apoi 2 / 2 / 1 egală (secțiunea 6, „A doua rulare a aceleiași comparații”).
+Cauzele sunt în secțiunea 7: Nav2 și AMCL nu sunt deterministe, iar pe o mașină mai lentă sau mai
+rapidă decât cea pe care s-au făcut măsurătorile diferența crește. Ce se repetă este metoda și ordinul
+de mărime al marjelor, nu numărul exact de misiuni câștigate.
 
 ## 4. Eșecul de la mijlocul misiunii
 
