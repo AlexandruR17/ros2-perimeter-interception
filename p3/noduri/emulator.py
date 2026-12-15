@@ -110,6 +110,8 @@ class Emulator(EmulatorBaza):
         p('warn_radius', 3.0)              # m, the warning must be issued this close to him
         p('robot_radius', 5.0)             # m, the warning UGV must be this close
         p('stop_radius', 0.9)              # m, a UGV this close ahead of him blocks his way
+        p('misiune_pas', 1)                 # ./2_pas.sh: a step on its own plays the first
+                                            #   task of this mission, one intruder, as at P2
         self.robots = list(self.g('robots'))
         self.layout = load_layout()
         self.target = self.layout.objective_target
@@ -157,21 +159,34 @@ class Emulator(EmulatorBaza):
 
     # -- mission control ----------------------------------------------------
     def _cb_rulare(self, msg):
-        """A mission starts: build its intruders from the scenario."""
+        """A run starts: build the intruders it needs.
+
+        A mission announces its number and gets every task of that scenario. A step
+        run on its own (./2_pas.sh) announces a run with no mission number: it gets
+        the first task of misiune_pas alone, entering at once, which is the single
+        intruder the step of P2 measured. Without this the step waits for a person
+        who never comes and refuses on its precondition.
+        """
         super()._cb_rulare(msg)            # failure timer of the kit
         d = json.loads(msg.data)
-        if 'misiune' not in d:
-            return
         with open(self.g('scenarii'), encoding='utf-8') as f:
             lista = json.load(f)['misiuni']
-        sc = lista[(d['misiune'] - 1) % len(lista)]
+        singur = 'misiune' not in d
+        numar = int(self.g('misiune_pas')) if singur else int(d['misiune'])
+        sc = lista[(numar - 1) % len(lista)]
+        sarcini = sc['sarcini']
+        if singur:
+            # One person, from the first second: the step measures one interception, and
+            # its precondition only waits 20 s for somebody to be inside the fence.
+            sarcini = [dict(sarcini[0], alarma_s=0)]
         self.intrusi = {}
-        for spec in sc['sarcini']:
+        for spec in sarcini:
             self.intrusi[spec['id']] = Intrus(spec, self.ruta(spec), float(spec.get('viteza', self.g('viteza'))))
         self.t0 = self.now()
         self.t_last = self.now()
         self.track_pos = {}
-        self.get_logger().info(f'misiunea {d["misiune"]} ({sc.get("nume", "")}): ' +
+        cine = 'pasul singur' if singur else f'misiunea {numar}'
+        self.get_logger().info(f'{cine} ({sc.get("nume", "")}): ' +
                                ', '.join(f'{i.id} prin bresa {i.bresa} la {i.alarma_s:.0f} s, '
                                          f'{i.length:.0f} m la {i.speed} m/s' for i in self.intrusi.values()))
 
