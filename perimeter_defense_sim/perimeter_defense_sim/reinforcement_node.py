@@ -58,7 +58,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import ColorRGBA, String
 from visualization_msgs.msg import Marker, MarkerArray
 
-from perimeter_defense_msgs.msg import Track, TrackArray
+from perimeter_defense_msgs.msg import Custody, Track, TrackArray
 from perimeter_defense_sim.reinforcement import (ADVANCE, DISMOUNT, DONE, IDLE, INBOUND, Walker,
                                                  breach_outside, dismount_places, gate_stop,
                                                  chase, drive_to, entity, line_abreast,
@@ -67,6 +67,15 @@ from perimeter_defense_sim.reinforcement import (ADVANCE, DISMOUNT, DONE, IDLE, 
                                                  route_progress, route_speed, scout_search,
                                                  sealed_breaches, van_park)
 from perimeter_defense_world.geometry import load_layout
+
+# Where the alarm band sits: metres above the top of the map, over the title of the
+# board, so that it never covers the base. The labels of the bodies are moved this far
+# aside, and the breach labels this far inside the fence, so they can all be read.
+BAND_OVER_MAP = 4.2
+LABEL_OFFSET = 1.1
+BREACH_LABEL_IN = 2.4
+PHASE_TEXT = {INBOUND: 'ECHIPA IN DEPLASARE', DISMOUNT: 'ECHIPA LA POARTA',
+              ADVANCE: 'ECHIPA IN DISPOZITIV', DONE: 'BRESE FIXATE'}
 
 XY = Tuple[float, float]
 
@@ -121,6 +130,9 @@ class Reinforcement(Node):
         self.sealed_pub = self.create_publisher(String, '/perimeter/sealed', latched)
         self.marker_pub = self.create_publisher(MarkerArray, '/reinforcement/markers', 10)
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
+        # Who is already locked up: a person in the detention building is not a
+        # reason to keep the siren on, and the alarm has to be able to end.
+        self.create_subscription(Custody, '/perimeter/custody', self.on_custody, 10)
         # The bodies in Gazebo: three soldiers as animated actors and three vehicles on
         # wheels. The node stays the one that decides where everybody is; these follow it
         # (chase and drive_to), so the geometry and the markers never depend on the physics.
@@ -147,6 +159,7 @@ class Reinforcement(Node):
         self.phase = IDLE
         self.t0: Optional[float] = None
         self.tracks: Dict[int, Track] = {}
+        self.custody: Dict[int, int] = {}
         self.van = Walker('duba', self.van_route()[0], 0.0)
         self.team: List[Walker] = []
         self.scouts: List[Walker] = []
@@ -180,6 +193,7 @@ class Reinforcement(Node):
         self.phase = IDLE
         self.t0 = None
         self.tracks = {}
+        self.custody = {}
         self.van = Walker('duba', self.van_route()[0], 0.0)
         self.team, self.scouts = [], []
         self.scout_target, self.found, self.guard_at, self.holder = {}, {}, {}, {}
@@ -235,8 +249,13 @@ class Reinforcement(Node):
     def on_tracks(self, msg: TrackArray) -> None:
         self.tracks = {int(t.id): t for t in msg.tracks}
 
+    def on_custody(self, msg: Custody) -> None:
+        self.custody[int(msg.track_id)] = int(msg.state)
+
     def intruder_inside(self) -> bool:
+        """A hostile track inside the fence who is not already locked up."""
         return any(t.state == Track.STATE_TRACKED and t.classification == Track.CLASS_HOSTILE
+                   and self.custody.get(int(t.id)) != Custody.DETAINED
                    and not outside_fence((t.position.x, t.position.y), self.fmin, self.fmax)
                    for t in self.tracks.values())
 
@@ -338,8 +357,20 @@ class Reinforcement(Node):
                 self.drive_scout(w, dt)
             self.check_scouts(now)
             self.check_seals(now)
+        self.all_clear()
         self.report_outside(now)
         self.publish(now, t)
+
+    def all_clear(self) -> None:
+        """The alarm ends by itself once the work is done and nobody is inside any more.
+
+        An alarm that never stops is not an alarm. The team stays where it is, but the
+        siren goes quiet, the beacons go out and the band turns to the calm line."""
+        if self.siren_on and self.phase == DONE and not self.intruder_inside():
+            self.siren_on = False
+            self.hush()
+            self.siren_pub.publish(String(data='off'))
+            self.get_logger().info('perimetru securizat: alarma se stinge')
 
     def beside_van(self, side: float) -> XY:
         """A place next to the van, across the way it is pointing."""
@@ -528,62 +559,91 @@ class Reinforcement(Node):
     def markers(self, now: float) -> List[Marker]:
         out: List[Marker] = self.siren_markers(now)
         out.append(self.box('van', 0, (self.van.position[0], self.van.position[1], 1.0),
-                            (4.6, 2.1, 2.0), (0.25, 0.3, 0.22, 1.0)))
+                            (5.7, 2.4, 2.0), (0.25, 0.3, 0.22, 1.0)))
+        # The labels are pushed apart on the map, not in height: the operator looks
+        # straight down, so two labels at the same spot stay on top of each other.
         for k, w in enumerate(self.team):
             out.append(self.box('team', k, (w.position[0], w.position[1], 0.9),
                                 (0.5, 0.5, 1.8), (0.45, 0.75, 1.0, 1.0)))
-            out.append(self.label('team_text', k, (w.position[0], w.position[1], 2.3),
+            out.append(self.label('team_text', k, (w.position[0], w.position[1] + LABEL_OFFSET, 2.3),
                                   f'{w.name} {w.job}'))
         for k, w in enumerate(self.scouts):
             out.append(self.box('scout', k, (w.position[0], w.position[1], 0.4),
-                                (0.9, 0.7, 0.6), (1.0, 0.85, 0.2, 1.0)))
-            out.append(self.label('scout_text', k, (w.position[0], w.position[1], 1.4),
+                                (0.6, 0.5, 0.4), (1.0, 0.85, 0.2, 1.0)))
+            out.append(self.label('scout_text', k, (w.position[0], w.position[1] - LABEL_OFFSET, 1.4),
                                   f'{w.name} {w.job}'))
         for k, (name, p) in enumerate(sorted(self.found.items())):
             done = name in self.sealed
-            out.append(self.label('breach_text', k, (p[0], p[1], 2.6),
+            at = self.inward(p, BREACH_LABEL_IN)
+            out.append(self.label('breach_text', k, (at[0], at[1], 2.6),
                                   f'BRESA {name.upper()}: ' + ('FIXATA' if done else 'GASITA')))
         return out
 
     def siren_markers(self, now: float) -> List[Marker]:
-        """The alarm as the operator sees it: beacons on the roofs and a line he cannot miss.
+        """The alarm as the operator sees it: a band over the map and beacons on the roofs.
 
-        Two beacons flashing out of phase, as a pair of real rotating lights would, a ring that
-        opens over the base on every beat, and the alarm itself written above the middle of it.
+        Nothing is drawn across the base itself. The map has to stay readable while the
+        alarm runs, so the words go in a strip above it, next to the title, and the only
+        thing on the base are four beacons that blink in pairs, as rotating lights do.
         """
         period = float(self.g('siren_period_s'))
-        phase = (now % (2.0 * period)) / (2.0 * period)      # 0 .. 1 over one beat
-        on = phase < 0.5
-        cx, cy = self.layout.objective_target
+        on = self.siren_on and (now % (2.0 * period)) < period
         out: List[Marker] = []
         roofs = [b for b in self.layout.buildings
                  if b.name in ('command', 'barracks', 'hangar', 'workshop')] or self.layout.buildings
         for k, b in enumerate(roofs[:4]):
             lit = on if k % 2 == 0 else not on                # the pair alternates
-            out.append(self.box('siren', k, (b.center[0], b.center[1], b.height + 1.1),
-                                (0.7, 0.7, 0.7),
-                                (1.0, 0.12, 0.12, 0.95 if lit else 0.12)))
-            out.append(self.cylinder('siren_glow', k, (b.center[0], b.center[1], b.height + 1.1),
-                                     3.0 if lit else 0.6, 0.25,
-                                     (1.0, 0.2, 0.2, 0.30 if lit else 0.05)))
-        grow = (now % (2.0 * period)) / (2.0 * period)        # the ring opens, then starts again
-        out.append(self.cylinder('siren_ring', 0, (cx, cy, 0.25), 6.0 + 34.0 * grow, 0.1,
-                                 (1.0, 0.15, 0.15, max(0.0, 0.45 * (1.0 - grow)))))
-        text = self.label('siren_text', 0, (cx, cy, 11.0),
-                          'ALARMA  ·  INTRUS IN PERIMETRU' if on else 'ALARMA')
-        text.scale.z = 1.6
-        text.color = ColorRGBA(r=1.0, g=0.25 if on else 0.6, b=0.25 if on else 0.6, a=1.0)
-        out.append(text)
-        return out
+            beacon = self.box('siren', k, (b.center[0], b.center[1], b.height + 0.8),
+                              (0.55, 0.55, 0.55), (1.0, 0.12, 0.12, 0.95 if lit else 0.15))
+            if not self.siren_on:
+                # Once the alarm is over the beacons have to be taken off the map: a
+                # marker that is no longer published stays where it was drawn.
+                beacon.action = Marker.DELETE
+            out.append(beacon)
+        return out + self.alarm_band(now, on)
 
-    def cylinder(self, ns: str, i: int, at: Tuple[float, float, float], diameter: float,
-                 height: float, rgba: Tuple[float, float, float, float]) -> Marker:
-        m = self.marker(ns, i, Marker.CYLINDER)
-        m.pose.position = Point(x=at[0], y=at[1], z=at[2])
-        m.scale.x = m.scale.y = max(0.01, diameter)
-        m.scale.z = max(0.01, height)
-        m.color = ColorRGBA(r=rgba[0], g=rgba[1], b=rgba[2], a=rgba[3])
-        return m
+    def alarm_band(self, now: float, on: bool) -> List[Marker]:
+        """The status band: one line, always the same words in the same place.
+
+        The text does not change with the beat, only its colour: a line that rewrites
+        itself every second is unreadable. The blinking is carried by the two end blocks.
+        """
+        w, y = float(self.layout.width), float(self.layout.height) + BAND_OVER_MAP
+        h = 1.4
+        t = max(0.0, now - (self.t0 if self.t0 is not None else now))
+        clock = f'T+ {int(t) // 60:02d}:{int(t) % 60:02d}'
+        if self.siren_on:
+            line = ' | '.join(['ALARMA', 'INTRUS IN PERIMETRU',
+                               PHASE_TEXT.get(self.phase, ''), clock])
+            end = (1.0, 0.15, 0.15, 0.95 if on else 0.30)
+            ink = ColorRGBA(r=1.0, g=0.30 if on else 0.55, b=0.30 if on else 0.55, a=1.0)
+        else:
+            line = ' | '.join(['PERIMETRU SECURIZAT',
+                               f'BRESE FIXATE: {len(self.sealed)}', clock])
+            end = (0.35, 0.75, 0.45, 0.85)
+            ink = ColorRGBA(r=0.65, g=0.95, b=0.70, a=1.0)
+        band = [
+            self.box('siren_band', 0, (w / 2.0, y, 0.0), (w, h, 0.02), (0.05, 0.05, 0.06, 0.85)),
+            self.box('siren_band', 1, (0.45, y, 0.03), (0.9, h, 0.03), end),
+            self.box('siren_band', 2, (w - 0.45, y, 0.03), (0.9, h, 0.03), end),
+        ]
+        text = self.label('siren_band', 3, (w / 2.0, y, 0.12), line)
+        text.scale.z = 0.8
+        text.color = ink
+        return band + [text]
+
+    def inward(self, p: XY, d: float) -> XY:
+        """A point d metres from p towards the middle of the base.
+
+        Seen from above, a label is only separated from another by where it stands on the
+        map: the height it is drawn at does nothing. The breach labels are therefore moved
+        inside the fence, away from the scout and the soldier standing on the breach.
+        """
+        cx = (self.fmin[0] + self.fmax[0]) / 2.0
+        cy = (self.fmin[1] + self.fmax[1]) / 2.0
+        dx, dy = cx - p[0], cy - p[1]
+        n = math.hypot(dx, dy) or 1.0
+        return p[0] + d * dx / n, p[1] + d * dy / n
 
     def marker(self, ns: str, i: int, kind: int) -> Marker:
         m = Marker()

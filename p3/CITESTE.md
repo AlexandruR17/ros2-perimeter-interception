@@ -174,6 +174,16 @@ UGV în patrulare) poate lua singură până la un minut.
   parcurs, cel de nord 53,5 m), militarii în poziție la 66 s și 70 s, breșele fixate la **86 s** și
   **90 s**.
 
+  **Cum se vede alarma.** Nimic nu se desenează peste bază: harta trebuie să rămână citibilă cât
+  timp sună. Starea stă într-o bandă deasupra hărții, lângă titlu, pe o singură linie care nu își
+  schimbă cuvintele cu bătaia sirenei, ci doar culoarea, iar clipitul îl duc cele două blocuri de la
+  capete: `ALARMA | INTRUS IN PERIMETRU | <faza echipei> | T+ mm:ss`. Pe bază rămân doar patru
+  girofaruri mici pe acoperișuri, care clipesc în perechi. Alarma se și stinge singură, pentru că o
+  alarmă care nu se termină nu mai este alarmă: când echipa și-a terminat treaba și niciun ostil din
+  interiorul gardului nu mai este în libertate (nodul ascultă `/perimeter/custody`, iar cineva dus în
+  arest nu mai contează), sirena tace, girofarurile se sting și banda trece pe linia liniștită
+  `PERIMETRU SECURIZAT | BRESE FIXATE: n | T+ mm:ss`.
+
   **Sunetul sirenei.** Fișierul `ws/src/perimeter_defense_sim/sounds/siren.wav` este generat din
   calcul (`make_siren.py`, o baleiere 440-880 Hz pe 4 s, repetată), nu este luat de nicăieri. Nodul
   îl pornește singur dacă găsește un program de redare pe mașină, în ordinea `paplay`, `aplay`,
