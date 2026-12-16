@@ -128,11 +128,26 @@ Decizia inteligentă, separat: `DECIZIE=inteligent ./4_misiune.sh 3`.
 
 Două lucruri specifice acestui proiect:
 
-- **Între două rulări**, opriți ce a rămas de la rularea anterioară, altfel pornirea se blochează la
-  `Waiting messages on topic [/lup2/robot_description]` sau portul 11811 rămâne ocupat:
+- **Între două rulări**, opriți ce a rămas de la rularea anterioară. Altfel pornirea se blochează la
+  `Waiting messages on topic [/lup2/robot_description]`, portul 11811 rămâne ocupat, sau unul dintre
+  cei doi UGV nu mai apare în simulare, deși nodurile lui pornesc și panoul îl arată pe `PATROL`.
+  Ctrl+C în T1 nu este de ajuns: containerul Nav2 supraviețuiește uneori și scrie mai departe.
 
   ```bash
-  pkill -9 -f "gz sim"; pkill -9 -f parameter_bridge; pkill -9 -f fast-discovery; sleep 3
+  pkill -9 -f m2_track.launch.py; pkill -9 -f "gz sim"; pkill -9 -f component_container_isolated; pkill -9 -f parameter_bridge; pkill -9 -f robot_state_publisher; pkill -9 -f fast-discovery; sleep 3
+  ```
+
+  Verificați că nu a mai rămas nimic; comanda următoare nu trebuie să afișeze nicio linie:
+
+  ```bash
+  pgrep -a -f "gz sim|component_container_isolated|parameter_bridge|fast-discovery"
+  ```
+
+  Iar după pornire, că amândoi roboții chiar există în simulare, nu doar ca noduri:
+
+  ```bash
+  timeout 5 ros2 topic echo --once /lup2/odom > /dev/null && echo "lup2 exista"
+  timeout 5 ros2 topic echo --once /lup3/odom > /dev/null && echo "lup3 exista"
   ```
 
 - **Uneltele din linia de comandă** (`ros2 topic echo`, `rqt_graph`, `dovezi/colecteaza.sh`) au nevoie
