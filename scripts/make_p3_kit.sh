@@ -52,7 +52,20 @@ for pkg in "$REPO"/perimeter_defense*/; do
 done
 cp "$REPO/README.md" "$SRC/"
 find "$SRC" \( -name __pycache__ -o -name .pytest_cache \) -type d -prune -exec rm -rf {} +
-find "$DEST" \( -name '*.sh' -o -name '*.py' -o -name '*.md' \) -print0 | xargs -0 sed -i 's/\r$//'
+# Windows line endings, in the files of the kit only. ws/build, ws/install and ws/log are
+# left out on purpose: with --symlink-install the files there are symlinks into ws/src, and
+# sed -i replaces a symlink with a frozen copy, after which colcon never refreshes it again
+# and a launch file changed here would never reach the simulation. -type f skips symlinks.
+find "$DEST" \( -path "$DEST/ws/build" -o -path "$DEST/ws/install" -o -path "$DEST/ws/log" \) \
+     -prune -o -type f \( -name '*.sh' -o -name '*.py' -o -name '*.md' \) -print0 \
+  | xargs -0 sed -i 's/\r$//'
+# Repairs a kit left behind by an earlier version of this script, which did walk into
+# ws/install: the data files of the packages just replaced are dropped from the install
+# tree, so the next colcon build puts the current ones back. Only data, nothing compiled.
+for pkg in "$SRC"/perimeter_defense*/; do
+    name=$(basename "$pkg")
+    rm -rf "$DEST/ws/install/$name/share/$name"
+done
 chmod +x "$DEST"/*.sh "$DEST"/noduri/*.py
 chmod +x "$DEST"/dovezi/*.sh 2>/dev/null || true      # the course kit puts colecteaza.sh there
 # Only when the kit is unpacked: on --update the workspace is kept, so colcon rebuilds what
