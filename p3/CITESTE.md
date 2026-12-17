@@ -172,15 +172,18 @@ UGV în patrulare) poate lua singură până la un minut.
   rularea cu echipă, fișierele din rădăcină sunt mutate deoparte, kitul scrie altele noi de la zero,
   iar acelea sunt duse în subfolder și cele dintâi puse la loc. Cifrele raportate în acest document
   sunt luate din rulările fără echipă, pentru că cele șase corpuri în plus din Gazebo (duba, cei doi
-  cercetași, cei trei militari) consumă procesor și încetinesc misiunea: în rulările de față, 23,8 s
-  cu echipă (seria `20261217_024607`) față de 20,4 s fără ea (seria `20261217_024050`), ambele
-  `COMPLETA` cu 2/2 sarcini. Este câte o singură rulare de fiecare parte, deci diferența nu se poate
-  pune pe seama echipei cu certitudine, dar merge în direcția așteptată. Rularea cu echipă este
-  dovada că echipa pleacă și își duce treaba la capăt, nu o măsurătoare.
+  cercetași, cei trei militari) consumă procesor. Subfolderul are două rulări ale aceleiași misiuni
+  nominale, una după alta pe aceeași simulare: seria `20261217_140935`, `PARTIALA` cu 0/2 sarcini în
+  28,4 s, și seria `20261217_141226`, `COMPLETA` cu 2/2 în 22,6 s. Sunt păstrate amândouă, nu numai
+  cea reușită. Că echipa își duce treaba la capăt se vede la pornirea celei de-a doua, unde
+  emulatorul anunță `bresa north a fost fixata` și `bresa west a fost fixata`: până atunci, amândouă
+  breșele erau închise. Rularea cu echipă este demonstrație, nu măsurătoare, și nu intră în
+  comparație.
 
-  Cronologia ei, măsurată pe nod cu parametrii impliciți din
-  `ws/src/perimeter_defense_sim/config/reinforcement.yaml`: sirena la secunda 0, duba oprită în fața
-  porții la 30 s, militarii coborâți în linie în spatele ei și cei doi cercetași plecați în același
+  Cronologia ei iese din parametrii impliciți ai nodului, din
+  `ws/src/perimeter_defense_sim/config/reinforcement.yaml` (duba la 30 s de la alarmă, cercetașii cu
+  1,8 m/s, militarii cu 1,4 m/s, douăzeci de secunde de ținut o breșă până se consideră fixată):
+  sirena la secunda 0, duba oprită în fața porții la 30 s, militarii coborâți în linie în spatele ei și cei doi cercetași plecați în același
   moment, breșa de vest găsită la 47 s și cea de nord la 61 s (cercetașul de vest are 27,5 m de
   parcurs, cel de nord 53,5 m), militarii în poziție la 66 s și 70 s, breșele fixate la **86 s** și
   **90 s**.
