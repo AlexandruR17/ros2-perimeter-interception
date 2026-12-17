@@ -172,8 +172,11 @@ UGV în patrulare) poate lua singură până la un minut.
   rularea cu echipă, fișierele din rădăcină sunt mutate deoparte, kitul scrie altele noi de la zero,
   iar acelea sunt duse în subfolder și cele dintâi puse la loc. Cifrele raportate în acest document
   sunt luate din rulările fără echipă, pentru că cele șase corpuri în plus din Gazebo (duba, cei doi
-  cercetași, cei trei militari) consumă procesor și pot încetini misiunea cu o secundă-două: rularea
-  cu echipă este demonstrație că pleacă și își duce treaba la capăt, nu măsurătoare.
+  cercetași, cei trei militari) consumă procesor și încetinesc misiunea: în rulările de față, 23,8 s
+  cu echipă (seria `20261217_024607`) față de 20,4 s fără ea (seria `20261217_024050`), ambele
+  `COMPLETA` cu 2/2 sarcini. Este câte o singură rulare de fiecare parte, deci diferența nu se poate
+  pune pe seama echipei cu certitudine, dar merge în direcția așteptată. Rularea cu echipă este
+  dovada că echipa pleacă și își duce treaba la capăt, nu o măsurătoare.
 
   Cronologia ei, măsurată pe nod cu parametrii impliciți din
   `ws/src/perimeter_defense_sim/config/reinforcement.yaml`: sirena la secunda 0, duba oprită în fața
