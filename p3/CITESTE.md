@@ -477,5 +477,11 @@ ros2 run perimeter_defense_world render_ortho --variant night --out maps/fob3_or
    încheie la confirmarea operatorului, fără a măsura escortarea până la celulă.
 
 ## Clipul (opțional)
-Nu am atașat clip. Totul se vede rulând pașii din secțiunea 3: `./1_mediu.sh` deschide Gazebo și
-RViz, iar `./4_misiune.sh 1` arată o misiune întreagă în jur de un minut.
+Clipul nu este în arhivă: filmarea merge separat, într-o prezentare (PPT), ca să nu umflu arhiva cu
+un fișier video. Are două părți. Prima este o misiune nominală întreagă, de la prima breșă până la
+predarea ultimului intrus militarului GIR. A doua este aceeași misiune rulată cu echipa de
+intervenție din afara bazei (`INTERVENTIE=true`): sirena, duba care oprește în fața porții, militarii
+coborâți în linie și cei doi cercetași care caută breșele pe pista din afara gardului.
+
+Totul se vede și rulând pașii din secțiunea 3: `./1_mediu.sh` deschide Gazebo și RViz, iar
+`./4_misiune.sh 1` arată o misiune întreagă în jur de un minut.
