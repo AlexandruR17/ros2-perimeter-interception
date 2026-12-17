@@ -247,12 +247,16 @@ pentru intrusul urmărit. Persoana există în continuare și merge mai departe 
 nu o mai vede. Nu este o defecțiune a robotului, ci pierderea informației pe care stă toată misiunea,
 și cade exact peste pasul care tocmai se măsura.
 
-**În ce pas cade.** În interceptare (`noduri/pas.py`). Urmăritorul trece ținta în `LOST`, iar pasul se
-încheie cu `PIERDUT`. Înainte de a raporta, pasul măsoară reacția cerută la P1 (`reaction_to_loss`):
-după cât timp de la ultima detecție a fost declarată pierderea (`pierdut_s`), dacă alocatorul a pus
-UGV-ul angajat în rolul de căutare în cel mult 15 s (`cautare_s`, `asteptare_cautare_s`) și dacă
-depozitul a rămas păzit tot timpul (`paza_ok`). Pasul nu confirmă: o persoană pe care nu o mai vezi nu
-este o persoană oprită.
+**În ce pas cade.** În pasul care rula la secunda aceea. Dacă prinde interceptarea
+(`noduri/pas.py`), urmăritorul trece ținta în `LOST` și pasul măsoară reacția cerută la P1
+(`reaction_to_loss`): după cât timp de la ultima detecție a fost declarată pierderea (`pierdut_s`),
+dacă alocatorul a pus UGV-ul angajat în rolul de căutare în cel mult 15 s (`cautare_s`,
+`asteptare_cautare_s`) și dacă depozitul a rămas păzit tot timpul (`paza_ok`). În cele două misiuni
+raportate mai jos interceptarea se terminase deja la secunda 22, așa că eșecul a căzut peste predare
+(`noduri/pas_predare.py`): acolo contractul rabdă `pierdere_s` secunde de `LOST` înainte să renunțe,
+apoi pasul iese `PIERDUT` cu motivul `T<id> lost for 4.0 s while the personnel was coming` și cere
+starea sigură, confirmată prin depozitul rămas păzit de celălalt UGV. În niciunul dintre cazuri pasul
+nu confirmă: o persoană pe care nu o mai vezi nu este o persoană oprită.
 
 **Ce face misiunea.** `trateaza_esec(s, motiv)` alege după motivul raportat, nu după pasul care a căzut:
 
@@ -270,10 +274,14 @@ număr de țintă nou, iar legarea pe breșă din secțiunea 1 nu ar mai recunoa
 contractul nu se schimbă: UGV-ul angajat trece în căutare, celălalt păzește depozitul, iar timpul de
 recuperare intră în durata misiunii, pentru că este timp în care persoana merge.
 
-**Rezultatele** (`rezultate/misiuni.csv`, seria `20261215_011602`, `./5_esec_misiune.sh 2`): ambele
+**Rezultatele** (`rezultate/misiuni.csv`, seria `20261217_142528`, `./5_esec_misiune.sh 2`): ambele
 misiuni `COMPLETA`, 2/2 sarcini fiecare, cu `reincercari = 1` și ordinea `I1>I2>I2` — al doilea `I2`
-este incidentul reluat după ascundere. Deci lanțul complet a fost parcurs o dată pe rezultate:
-pierderea țintei, căutarea, starea sigură, reapariția persoanei, reluarea incidentului și predarea ei
+este incidentul reluat după ascundere. În prima, I2 se ascunde la (13,8, 13,5) în timp ce militarul
+venea, pasul iese `PIERDUT`, starea sigură este confirmată cu depozitul păzit de lup2, persoana
+reapare pe loc, sarcina se reia și lup3 o oprește în 7,92 s; misiunea se închide în 35,86 s, cu o
+marjă minimă de 8,8 s. În a doua, la fel la (5,6, 13,5), cu reluarea oprită în 3,96 s, misiunea în
+31,89 s și marja minimă 15,7 s. Deci lanțul complet a fost parcurs de două ori pe rezultate:
+pierderea țintei, starea sigură, reapariția persoanei, reluarea incidentului și predarea ei
 militarului GIR.
 
 ## 5. Decizia
