@@ -71,8 +71,16 @@ def test_vehicle_meshes_are_shipped_with_their_attribution():
     model = os.path.join(PKG, 'models', 'fob3_vehicles')
     for name in ('meshes/pickup.dae', 'meshes/pioneer_chassis.dae', 'meshes/pioneer_wheel.dae',
                  'materials/textures/pickup_diffuse.jpg', 'materials/textures/wheels2.jpg',
+                 'meshes/pickup_diffuse.jpg', 'meshes/wheels2.jpg',
                  'model.config', 'THIRD_PARTY.md'):
         assert os.path.getsize(os.path.join(model, *name.split('/'))) > 0, name
+    # pickup.dae names its textures by bare file name, and Gazebo looks for such a
+    # name beside the mesh: the copy there is what the renderer actually finds.
+    for texture in ('pickup_diffuse.jpg', 'wheels2.jpg'):
+        with open(os.path.join(model, 'meshes', texture), 'rb') as f:
+            beside_mesh = f.read()
+        with open(os.path.join(model, 'materials', 'textures', texture), 'rb') as f:
+            assert beside_mesh == f.read(), texture
     with open(os.path.join(model, 'THIRD_PARTY.md'), encoding='utf-8') as f:
         notice = f.read()
     assert 'Creative Commons Attribution 3.0' in notice
