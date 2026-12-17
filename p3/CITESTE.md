@@ -165,7 +165,15 @@ UGV în patrulare) poate lua singură până la un minut.
 - **Echipa de intervenție din afara bazei**, care pleacă atunci când primul intrus este confirmat în
   interiorul gardului, este stinsă implicit și se pornește cu `INTERVENTIE=true ./1_mediu.sh`. Nodul
   citește pistele și scrie numai pe topicurile lui: nu dă alerte, nu dă sarcini și nu atinge flota
-  măsurată. Rulările din `rezultate/` sunt făcute fără ea.
+  măsurată. De aceea rezultatele stau în fișiere separate: `rezultate/misiuni.csv` și
+  `rezultate/misiuni_pasi.csv` conțin numai rulări făcute **fără** echipă, iar
+  `rezultate/interventie/misiuni.csv` și `rezultate/interventie/misiuni_pasi.csv` conțin aceeași
+  misiune nominală rulată **cu** `INTERVENTIE=true`. Niciun fișier nu este editat de mână: pentru
+  rularea cu echipă, fișierele din rădăcină sunt mutate deoparte, kitul scrie altele noi de la zero,
+  iar acelea sunt duse în subfolder și cele dintâi puse la loc. Cifrele raportate în acest document
+  sunt luate din rulările fără echipă, pentru că cele șase corpuri în plus din Gazebo (duba, cei doi
+  cercetași, cei trei militari) consumă procesor și pot încetini misiunea cu o secundă-două: rularea
+  cu echipă este demonstrație că pleacă și își duce treaba la capăt, nu măsurătoare.
 
   Cronologia ei, măsurată pe nod cu parametrii impliciți din
   `ws/src/perimeter_defense_sim/config/reinforcement.yaml`: sirena la secunda 0, duba oprită în fața
