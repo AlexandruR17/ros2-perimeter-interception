@@ -35,8 +35,7 @@ DETECTIE = 'DETECTIE'               # the tracker gave him a track id
 CLASIFICARE = 'CLASIFICARE'         # the IFF called him friend, hostile or unknown
 DECIZIE = 'DECIZIE'                 # the mission chose which incident goes first
 ALOCARE = 'ALOCARE'                 # an UGV was given the incident
-BLOCARE = 'BLOCARE'                 # the UGV reached the block position
-OPRIRE = 'OPRIRE'                   # the person stopped
+BLOCARE = 'BLOCARE'                 # the UGV is in the block position, the person stopped
 CERERE = 'CERERE'                   # the UGV asked for personnel
 SOSIRE = 'SOSIRE'                   # a soldier is on scene, next to the person
 PREDARE = 'PREDARE'                 # the operator confirmed the hand-over
@@ -54,7 +53,7 @@ COLOANE_JURNAL = ('serie', 'misiune', 't_s', 'sursa', 'eveniment', 'subiect', 'd
 
 # The marks interventii.csv reads out of the journal, and the column each one lands in.
 MARCI = ((ALARMA, 't_alarma_s'), (DETECTIE, 't_detectie_s'), (DECIZIE, 't_decizie_s'),
-         (ALOCARE, 't_alocare_s'), (BLOCARE, 't_blocare_s'), (OPRIRE, 't_oprire_s'),
+         (ALOCARE, 't_alocare_s'), (BLOCARE, 't_blocare_s'),
          (CERERE, 't_cerere_s'), (SOSIRE, 't_sosire_s'), (PREDARE, 't_predare_s'),
          (IZOLARE, 't_izolare_s'), (BRESA_FIXATA, 't_bresa_s'))
 
@@ -164,6 +163,20 @@ def rand_interventie(jurnal: Jurnal, serie: str, misiune, intrus: str,
     for col, a, b in FAZE:
         rand[col] = _delta(jurnal.prima(a, intrus), jurnal.prima(b, intrus))
     return rand
+
+
+def rezultat_interventie(jurnal: Jurnal, intrus: str) -> str:
+    """How far one intervention got, read off its own marks.
+
+    IZOLAT is the whole chain walked to the end; PREDAT stops at the soldier who
+    took the person over; OPRIT at the UGV in front of him; NEOPRIT means he was
+    seen and never stopped, and NEDETECTAT that he was never even seen.
+    """
+    for ev, nume in ((IZOLARE, 'IZOLAT'), (PREDARE, 'PREDAT'), (BLOCARE, 'OPRIT'),
+                     (DETECTIE, 'NEOPRIT')):
+        if jurnal.prima(ev, intrus) is not None:
+            return nume
+    return 'NEDETECTAT'
 
 
 def scrie_csv(cale: str, coloane: Sequence[str], randuri: Iterable[Dict[str, str]]) -> int:

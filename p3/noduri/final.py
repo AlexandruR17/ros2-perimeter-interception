@@ -23,7 +23,7 @@ Pure module, no ROS: tested in p3/test/test_final.py.
 """
 from __future__ import annotations
 
-from typing import Dict, Iterable, Optional, Sequence, Tuple
+from typing import Iterable, Sequence, Tuple
 
 SECURIZAT = 'SECURIZAT'
 INCOMPLET = 'INCOMPLET'

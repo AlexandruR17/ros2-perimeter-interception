@@ -143,3 +143,17 @@ def holder_to_recall(holders: Sequence[str], breach_of: Dict[str, str],
         if breach_of.get(h, '') in sealed:
             return h
     return holders[-1]
+
+
+def nearest_breach(centres: Dict[str, XY], point: XY, radius: float) -> Optional[str]:
+    """Which breach somebody came through, from where he was first seen.
+
+    The fence sensor says it directly, but it only runs with the full perception:
+    in the measured runs the detection is emulated and the sensor is left out. The
+    base still knows where he got in, because it has tracked him from the moment he
+    appeared, and he appeared at the fence. Nothing closer than `radius` to a
+    breach: somebody who turns up in the middle of the base came in some other way,
+    and no soldier is sent to guard a guess.
+    """
+    aproape = [(math.dist(point, c), n) for n, c in centres.items() if math.dist(point, c) <= radius]
+    return min(aproape)[1] if aproape else None

@@ -64,24 +64,31 @@ from std_msgs.msg import String, UInt32
 
 from perimeter_defense.core.contain import heading_point
 from perimeter_defense.core.geodesic import GeodesicGrid
-from perimeter_defense_msgs.msg import RoleAssignment, Track, TrackArray, Transponder
+from perimeter_defense_msgs.msg import (Custody, RoleAssignment, Track, TrackArray,
+                                        Transponder)
 from perimeter_defense_world.geometry import load_layout
-from saii4 import Misiune, Rezultat, ruleaza
+from saii4 import Misiune, Rezultat, StareNecunoscuta, ruleaza
 
 import decizie
+import final
+import jurnal
 from decizie import Amenintare, Ugv
 from pas import Pas, callsign
 from pas_predare import PasPredare
 
 R = RoleAssignment
 THREAT = (Track.STATE_ALERT, Track.STATE_TRACKED, Track.STATE_LOST)
+CLASE = {Track.CLASS_HOSTILE: 'ostil', Track.CLASS_FRIEND: 'propriu',
+         Track.CLASS_UNKNOWN: 'neidentificat'}
 BUSY = (R.HOLD, R.ESCORT, R.SAFE)
 
 
 class MisiuneFOB3(Misiune):
     NUME = 'aparare_perimetru'
     COLOANE_PROPRII = ['intrusi', 'opriti', 'la_obiectiv', 'contact_mediu_s', 'contact_max_s',
-                       'marja_min_s', 'distanta_m', 'decizii_fara_estimare']
+                       'marja_min_s', 'distanta_m', 'decizii_fara_estimare',
+                       'stare_finala', 'izolati', 'brese_preluate', 't_securizat_s',
+                       'motiv_stare']
     REINCERCARI_MAX = 1
 
     def configureaza(self):
@@ -110,6 +117,15 @@ class MisiuneFOB3(Misiune):
         p('reluare_m', 10.0)              # m, a new track this close to where the lost one
                                           #   vanished is the same intruder, seen again
         p('pregatire_s', 180.0)           # s to bring both UGVs back to patrol
+        p('stare_finala_s', 90.0)         # s to wait, after the last incident, for the base to
+                                          #   be secured again: the last person locked in the
+                                          #   detention building and the last breach held by a
+                                          #   soldier. Only waited for when every incident was
+                                          #   confirmed; a mission already lost is not held up.
+                                          #   Generous on purpose: waiting a minute too long
+                                          #   on a mission that went wrong costs a minute,
+                                          #   while waiting too little turns a mission that
+                                          #   went right into a PARTIALA.
         self.robots = list(self.g('robots'))
         layout = load_layout()
         self.objective = layout.objective_target
@@ -133,6 +149,13 @@ class MisiuneFOB3(Misiune):
                                           #   tracks can arrive before the first mission is
                                           #   prepared, so both start here as well.
         self.propunere = None             # the last proposal of a rule
+        self.jur = jurnal.Jurnal()        # the states of the current mission, in order
+        self.custodie = {}                # track -> latest custody state reported by radio
+        self.brese_fixate = []            # breaches reported held long enough to be sealed
+        self.prima_t = {}                 # track -> mission time when it was first seen
+        self.paza_misiune = True          # the objective stayed guarded through every step
+        self.necunoscut = False           # a step reported an unknown state: the result is not
+                                          #   the mission's to settle, so it is left alone
         self.fara_estimare = 0
         self.drum = {}                    # robot -> metres driven, from the transponders
         self.grid, self.camp_obiectiv = None, None
@@ -146,6 +169,8 @@ class MisiuneFOB3(Misiune):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)
+        self.create_subscription(Custody, '/perimeter/custody', self.on_custodie, 20)
+        self.create_subscription(String, '/perimeter/sealed', self.on_sealed, latched)
         self.ack_pub = self.create_publisher(String, '/c2/ack', 10)
         self.tasking_pub = self.create_publisher(String, '/c2/tasking', 10)
         self.neutralize_pub = self.create_publisher(UInt32, '/threats/neutralize', 10)
@@ -163,6 +188,7 @@ class MisiuneFOB3(Misiune):
             # only after the first one is over, and by then its intruder is far from the
             # fence he came through.
             self.prima.setdefault(i, (t.position.x, t.position.y))
+            self.prima_t.setdefault(i, self.timp_misiune())
             self.ultima[i] = (t.position.x, t.position.y)   # and where it was seen last
 
     def on_role(self, m):
@@ -181,6 +207,42 @@ class MisiuneFOB3(Misiune):
         """True state of the intruders. Read only by evalueaza(), never by a rule."""
         self.adevar = json.loads(m.data)
         self.t_adevar = self.secunde()
+
+    def on_custodie(self, m):
+        """Who has which person: the escort reports it by radio.
+
+        The hand-over is not the end of an incident. The person is taken over by a
+        soldier (ON_SCENE), walked to the detention building (ESCORTING) and locked
+        in it (DETAINED), and only the last of those three leaves the base as it was
+        before he climbed the fence.
+        """
+        track, stare = int(m.track_id), int(m.state)
+        vechi = self.custodie.get(track)
+        self.custodie[track] = stare
+        if stare == vechi:
+            return
+        cine = self.intrusul(track)
+        if not cine:
+            return
+        if stare == Custody.ESCORTING:
+            self.jur.adauga(self.timp_misiune(), 'predare', jurnal.ESCORTA, cine, m.escort)
+        elif stare == Custody.DETAINED:
+            self.jur.adauga(self.timp_misiune(), 'predare', jurnal.IZOLARE, cine, m.escort)
+
+    def on_sealed(self, m):
+        """Breaches a soldier has held long enough for them to count as sealed."""
+        try:
+            fixate = sorted(set(json.loads(m.data)))
+        except ValueError:
+            return
+        for n in fixate:
+            if n not in self.brese_fixate:
+                self.brese_fixate.append(n)
+                self.jur.adauga(self.timp_misiune(), 'misiune', jurnal.BRESA_FIXATA, n)
+
+    def intrusul(self, track):
+        """Which task's intruder a track belongs to, or '' when it is nobody's."""
+        return next((k for k, v in self.legat.items() if v == track), '')
 
     def on_map(self, m):
         info = m.info
@@ -233,6 +295,14 @@ class MisiuneFOB3(Misiune):
             legate.add(i)
             self.get_logger().info(f'{s["id"]} (bresa {s.get("bresa", "north")}) -> track T{i}, '
                                    f'vazut la {d:.1f} m de bresa')
+            # The journal can only name the person once the track is his: until then
+            # there is a track and a scenario, and nothing that joins them.
+            self.jur.adauga(float(s.get('alarma_s', 0.0)), 'emulator', jurnal.ALARMA,
+                            s['id'], f'bresa {s.get("bresa", "north")}')
+            self.jur.adauga(self.prima_t.get(i, self.timp_misiune()), 'misiune',
+                            jurnal.DETECTIE, s['id'], f'T{i}')
+            self.jur.adauga(self.timp_misiune(), 'misiune', jurnal.CLASIFICARE, s['id'],
+                            CLASE.get(t.classification, 'necunoscut'))
 
     def punct_blocare(self, poz):
         """The point block_standoff metres in front of him on the way he will walk.
@@ -373,6 +443,9 @@ class MisiuneFOB3(Misiune):
             return ramase[0]
         s['track'], s['robot'] = prop.amenintare.track, prop.ugv
         self.get_logger().info(f'   decizie: {prop.motiv}')
+        t = self.timp_misiune()
+        self.jur.adauga(t, 'misiune', jurnal.DECIZIE, s['id'], prop.motiv)
+        self.jur.adauga(t, 'misiune', jurnal.ALOCARE, s['id'], prop.ugv)
         return s
 
     def valideaza(self, propunere, ramase):
@@ -397,7 +470,10 @@ class MisiuneFOB3(Misiune):
     # -- the mission ----------------------------------------------------------
     def pregateste_misiunea(self):
         self.legat, self.vazute, self.propunere = {}, set(), None
-        self.prima, self.ultima = {}, {}
+        self.prima, self.ultima, self.prima_t = {}, {}, {}
+        self.jur.goleste()
+        self.custodie, self.brese_fixate = {}, []
+        self.paza_misiune, self.necunoscut = True, False
         self.fara_estimare, self.drum = 0, {}
         self.adevar, self.t_adevar = {}, None
         self.tasking_pub.publish(String(data='CLEAR'))
@@ -436,6 +512,32 @@ class MisiuneFOB3(Misiune):
         self.asteapta(1.0)
         return True
 
+    def pas_cu_jurnal(self, pas, s):
+        """Run a step and return (when it started, its row).
+
+        A step measures its own marks from its own start. They are put back on the
+        mission's clock here, which is the only place that knows when that was.
+        """
+        t0 = self.timp_misiune()
+        try:
+            rand = self.ruleaza_pas(pas, s)
+        except StareNecunoscuta:
+            # The state of the system is unknown: what the mission ended as is not
+            # the mission's to settle, so the end state leaves the result alone.
+            self.necunoscut = True
+            raise
+        if rand.get('paza_ok') is False:
+            self.paza_misiune = False
+        return t0, rand
+
+    def marca(self, t0, rand, cheie, eveniment, s, sursa, detaliu=''):
+        """One mark a step reported, written into the journal on the mission's clock."""
+        try:
+            t = t0 + float(rand.get(cheie))
+        except (TypeError, ValueError):
+            return                        # the step never got that far
+        self.jur.adauga(t, sursa, eveniment, s['id'], detaliu)
+
     def executa_sarcina(self, s):
         """One incident: intercept, then hand over to the personnel."""
         if not self.legat.get(s['id']):
@@ -444,10 +546,20 @@ class MisiuneFOB3(Misiune):
         s.setdefault('robot', '')
         if not s['track']:
             return False, f'{s["id"]} nu are un track urmarit'
-        rand = self.ruleaza_pas(self.interceptare, s)
+        t0, rand = self.pas_cu_jurnal(self.interceptare, s)
         if rand['confirmat'] != 'da':
             return False, rand['motiv']
-        rand = self.ruleaza_pas(self.predare, s)
+        # The block is verified at the end of the step, on fresh positions, and the
+        # confirmation covers the stop as well: he is in front of him, in the cone,
+        # standing still. So the mark of the block is where the step ends.
+        self.jur.adauga(t0 + float(rand.get('durata_s') or 0.0), 'interceptare',
+                        jurnal.BLOCARE, s['id'],
+                        f'{s.get("robot", "")}, marja {rand.get("marja_s", "")} s')
+        t0, rand = self.pas_cu_jurnal(self.predare, s)
+        self.marca(t0, rand, 'cerere_s', jurnal.CERERE, s, 'predare')
+        self.marca(t0, rand, 'sosire_s', jurnal.SOSIRE, s, 'predare',
+                   str(rand.get('soldat', '')))
+        self.marca(t0, rand, 'predare_s', jurnal.PREDARE, s, 'predare')
         return rand['confirmat'] == 'da', rand['motiv']
 
     def inchide_incidentul(self, s):
@@ -467,6 +579,7 @@ class MisiuneFOB3(Misiune):
 
     def trateaza_esec(self, s, motiv):
         m = (motiv or '').lower()
+        self.jur.adauga(self.timp_misiune(), 'misiune', jurnal.ESEC, s['id'], motiv or '')
         if 'radio' in m or 'link' in m or 'safe state' in m:
             return 'opreste'              # the fleet is not whole: stop in the safe state
         if 'at the depot' in m or 'la obiectiv' in m:
@@ -478,6 +591,8 @@ class MisiuneFOB3(Misiune):
             # Recovery: the UGV searches his last position, the mission waits for him to
             # be seen again and gives the incident one more try with the new track.
             self.get_logger().warn(f'recuperare: {s["id"]} a disparut, astept sa fie vazut din nou')
+            self.jur.adauga(self.timp_misiune(), 'misiune', jurnal.PIERDERE, s['id'],
+                            'searching for him')
             self.repune_emulatoarele()
             vechi = self.legat.pop(s['id'], 0)
             if vechi:
@@ -499,6 +614,8 @@ class MisiuneFOB3(Misiune):
                             self.legat[s['id']] = i
                             self.vazute.add(i)
                             self.get_logger().info(f'{s["id"]} vazut din nou -> track T{i}')
+                            self.jur.adauga(self.timp_misiune(), 'misiune', jurnal.RELUARE,
+                                            s['id'], f'T{i}')
                             return True
                 self.leaga_trackuri([s])
                 return bool(self.legat.get(s['id']))
@@ -512,6 +629,8 @@ class MisiuneFOB3(Misiune):
 
     def stare_sigura(self, motiv):
         self.get_logger().error(f'MISIUNE OPRITA, stare sigura: {motiv}')
+        self.jur.adauga(self.timp_misiune(), 'misiune', jurnal.STARE_SIGURA, 'misiune',
+                        motiv or '')
         self.tasking_pub.publish(String(data='CLEAR'))
         pazeste = [r for r in self.robots if (self.roles.get(r) or (None,))[0] == R.GUARD]
         if pazeste:
@@ -539,12 +658,97 @@ class MisiuneFOB3(Misiune):
                 # Never stopped: penalised, as a post that was never served at P2.
                 contacte.append(max(0.0, sfarsit - alarma) + 60.0)
                 marje.append(-60.0)
-        return dict(intrusi=len(sarcini), opriti=opriti, la_obiectiv=la_obiectiv,
+        rand = dict(intrusi=len(sarcini), opriti=opriti, la_obiectiv=la_obiectiv,
                     contact_mediu_s=round(sum(contacte) / len(contacte), 1) if contacte else 0.0,
                     contact_max_s=round(max(contacte), 1) if contacte else 0.0,
                     marja_min_s=round(min(marje), 1) if marje else 0.0,
                     distanta_m=round(sum(self.drum.values()), 1),
                     decizii_fara_estimare=self.fara_estimare)
+        rand.update(self.incheie())
+        return rand
+
+    # -- the end state of the mission -----------------------------------------
+    def ostili_liberi(self):
+        """Hostile tracks still loose inside the perimeter: not locked up, not gone."""
+        return sorted(f'T{i}' for i in self.amenintari_vii()
+                      if self.custodie.get(i) != Custody.DETAINED)
+
+    def la_patrulare(self):
+        return [r for r in self.robots if (self.roles.get(r) or (None,))[0] == R.PATROL]
+
+    def cale_langa_misiuni(self, sufix):
+        """A file next to the mission results, following the same redirect they do."""
+        baza = str(self.get_parameter('csv_misiuni').value)
+        radacina = baza[:-4] if baza.lower().endswith('.csv') else baza
+        return f'{radacina}_{sufix}.csv'
+
+    def incheie(self):
+        """Wait for the base to be secured again, write the journal, say what is true.
+
+        Called at the end of the mission, after its duration has already been
+        measured, so the wait does not inflate the duration. What it waits for is
+        the tail of the mission: the escort walking the last person to the detention
+        building and the soldier holding the last breach both set off while the
+        mission was still running, so the tail is normally short.
+
+        The wait only happens when every incident was confirmed. A mission that is
+        already lost is not held up for a minute to find out how it was lost, and
+        one whose steps reported an unknown state is not touched at all.
+        """
+        sarcini = self.scenariu_curent['sarcini']
+        gata = not getattr(self, 'ramase_la_final', []) and not self.necunoscut
+        opriti = [s['id'] for s in sarcini
+                  if float((self.adevar.get(s['id']) or {}).get('t_contact_s', -1.0)) >= 0.0]
+        brese = [s.get('bresa', 'north') for s in sarcini if self.legat.get(s['id'])]
+
+        def izolati():
+            return [s['id'] for s in sarcini
+                    if self.custodie.get(self.legat.get(s['id'], 0)) == Custody.DETAINED]
+
+        def acum():
+            return final.stare_finala(ostili_liberi=self.ostili_liberi(), opriti=opriti,
+                                      izolati=izolati(), brese_folosite=brese,
+                                      brese_fixate=self.brese_fixate,
+                                      paza_ok=self.paza_misiune, ugvuri=self.robots,
+                                      la_patrulare=self.la_patrulare())
+        if gata:
+            self.asteapta_conditie(lambda: acum()[0] == final.SECURIZAT,
+                                   self.g('stare_finala_s'))
+        stare, motiv = acum()
+        t = round(self.timp_misiune(), 1)
+        self.get_logger().info(f'stare finala: {stare}' + (f' ({motiv})' if motiv else '')
+                               + f' · izolati {final.numara(opriti, izolati())}'
+                               + f' · brese preluate {final.numara(brese, self.brese_fixate)}')
+        self.jur.adauga(t, 'misiune', jurnal.SFARSIT, 'misiune',
+                        f'{stare}: {motiv}' if motiv else stare)
+        self.scrie_jurnalul(sarcini)
+        rand = dict(stare_finala=stare, motiv_stare=motiv or 'ok',
+                    izolati=final.numara(opriti, izolati()),
+                    brese_preluate=final.numara(brese, self.brese_fixate),
+                    t_securizat_s=t if stare == final.SECURIZAT else '')
+        if gata:
+            rez, mv = final.rezultat_final('COMPLETA', stare, 'ok', motiv)
+            if rez != 'COMPLETA':
+                # The line the framework prints was written before this ran, so it
+                # still says COMPLETA: say here what the CSV will say.
+                self.get_logger().warn(f'sarcinile au fost confirmate, dar baza nu a fost '
+                                       f'securizata: misiunea este {rez} ({mv})')
+            rand.update(rezultat=rez, motiv=mv)
+        return rand
+
+    def scrie_jurnalul(self, sarcini):
+        """The journal of the mission, and one row per intervention, next to the results."""
+        randuri = [jurnal.rand_interventie(
+            self.jur, self.serie, self.misiune, s['id'],
+            track=f'T{self.legat[s["id"]]}' if self.legat.get(s['id']) else '',
+            robot=str(s.get('robot', '')), bresa=str(s.get('bresa', 'north')),
+            rezultat=jurnal.rezultat_interventie(self.jur, s['id'])) for s in sarcini]
+        try:
+            jurnal.scrie_jurnal(self.cale_langa_misiuni('jurnal'), self.serie, self.misiune,
+                                self.jur.ordonat())
+            jurnal.scrie_interventii(self.cale_langa_misiuni('interventii'), randuri)
+        except OSError as e:
+            self.get_logger().error(f'jurnalul nu a putut fi scris: {e}')
 
 
 if __name__ == '__main__':

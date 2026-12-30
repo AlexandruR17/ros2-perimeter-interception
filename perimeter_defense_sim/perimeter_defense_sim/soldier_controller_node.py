@@ -50,8 +50,8 @@ from perimeter_defense_sim.path_planning import GridPlanner, plan_route
 from perimeter_defense_sim.reinforcement import breach_outside, sealed_breaches
 from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breaches_to_hold,
                                             can_see, can_send_holder, holder_to_recall,
-                                            loop_waypoints, nearest_index, pick_captive,
-                                            pursuit_step, reported_state)
+                                            loop_waypoints, nearest_breach, nearest_index,
+                                            pick_captive, pursuit_step, reported_state)
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
@@ -106,8 +106,14 @@ class SoldierControllerNode(Node):
         self.declare_parameter('request_timeout', 30.0)     # s without a new request: go back
         self.declare_parameter('post_tolerance', 0.3)       # m, how exactly he keeps his post
         self.declare_parameter('breach_standoff', 1.5)      # m inside the fence, facing out
+        self.declare_parameter('breach_sighting_m', 12.0)   # m: first seen this close to a
+                                                            #   breach means he came through it
         self.declare_parameter('seal_time', 20.0)           # s of holding before it is sealed
-        self.declare_parameter('handover_reserve', 2)       # soldiers kept free for hand-overs
+        self.declare_parameter('handover_reserve', 1)       # soldiers kept free for hand-overs:
+        #   five soldiers, two breaches in the scenarios, so two hold the breaches and three
+        #   are left, of whom at most two are walking somebody to the detention building at
+        #   the same time. A reserve of two would let only one breach be held at a time, and
+        #   the second would never be sealed.
 
         g = lambda n: self.get_parameter(n).value   # noqa: E731
         self.layout = load_layout(g('zones_file') or None)
@@ -126,6 +132,9 @@ class SoldierControllerNode(Node):
         self.request_timeout = float(g('request_timeout'))
         self.post_tol = float(g('post_tolerance'))
         self.breach_standoff = float(g('breach_standoff'))
+        self.breach_sighting_m = float(g('breach_sighting_m'))
+        self.breach_centres = {br.name: br.center(self.layout.fence_min, self.layout.fence_max)
+                               for br in self.layout.breaches}
         self.seal_s = float(g('seal_time'))
         self.reserve = int(g('handover_reserve'))
         self.neutralized: set = set()
@@ -169,6 +178,7 @@ class SoldierControllerNode(Node):
         self.tx_pub = self.create_publisher(Transponder, '/perimeter/transponders', 20)
         self.custody_pub = self.create_publisher(Custody, '/perimeter/custody', 10)
         self.crossed: List[str] = []                # breaches reported crossed, in order
+        self.first_seen: Dict[int, XY] = {}         # track -> where it was first seen
         self.held_since: Dict[str, float] = {}      # breach -> since when a soldier stands on it
         self.sealed: List[str] = []                 # breaches of ours that count as sealed
         self.sealed_others: List[str] = []          # what the reinforcement team reported
@@ -236,6 +246,7 @@ class SoldierControllerNode(Node):
 
     def on_tracks(self, msg: TrackArray) -> None:
         for t in msg.tracks:
+            self.note_breach(t)
             if t.state == Track.STATE_NEUTRALIZED:
                 self.neutralized.add(int(t.id))
             if t.state != Track.STATE_NEUTRALIZED or int(t.id) in self.handled:
@@ -425,6 +436,20 @@ class SoldierControllerNode(Node):
             self.send(s, (0.0, 0.0))
 
     # -- holding a breach -----------------------------------------------------
+    def note_breach(self, t: Track) -> None:
+        """Remember which breach a new track came through, from where it first showed.
+
+        Own personnel are left out: a soldier who steps out through a gap in the
+        fence has not broken into the base.
+        """
+        tid = int(t.id)
+        if tid in self.first_seen or t.classification == Track.CLASS_FRIEND:
+            return
+        self.first_seen[tid] = (t.position.x, t.position.y)
+        name = nearest_breach(self.breach_centres, self.first_seen[tid], self.breach_sighting_m)
+        if name and name not in self.crossed:
+            self.crossed.append(name)
+
     def on_fence_alert(self, msg: Alert) -> None:
         """The fence sensor says which breach was crossed: it needs a human on it."""
         if msg.type != Alert.TYPE_FENCE_BREACH:
@@ -442,7 +467,7 @@ class SoldierControllerNode(Node):
         """
         for st in self.holders():
             self.send_home(st)
-        self.crossed, self.held_since = [], {}
+        self.crossed, self.held_since, self.first_seen = [], {}, {}
         self.sealed, self.sealed_others = [], []
         self.publish_sealed([])
 

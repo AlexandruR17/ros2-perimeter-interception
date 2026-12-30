@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from jurnal import (ALARMA, ALOCARE, BLOCARE, BRESA_FIXATA, BRESA_PRELUATA,   # noqa: E402
                     CERERE, COLOANE_INTERVENTII, COLOANE_JURNAL, DECIZIE, DETECTIE, IZOLARE,
-                    OPRIRE, PIERDERE, PREDARE, SOSIRE, Jurnal, rand_interventie, scrie_csv,
+                    PIERDERE, PREDARE, SOSIRE, Jurnal, rand_interventie, scrie_csv,
                     scrie_interventii, scrie_jurnal)
 
 
@@ -23,7 +23,6 @@ def interventie_completa():
     j.adauga(3.0, 'misiune', DECIZIE, 'I1', 'I1>I2')
     j.adauga(3.5, 'misiune', ALOCARE, 'I1', 'lup2')
     j.adauga(11.0, 'interceptare', BLOCARE, 'I1', 'in block position')
-    j.adauga(11.5, 'interceptare', OPRIRE, 'I1')
     j.adauga(12.0, 'interceptare', CERERE, 'I1')
     j.adauga(19.0, 'predare', SOSIRE, 'I1', 'GIR-1')
     j.adauga(21.0, 'predare', PREDARE, 'I1')
@@ -130,10 +129,10 @@ def test_the_journal_is_written_with_a_header_and_one_row_per_event(tmp_path):
     cale = str(tmp_path / 'jurnal.csv')
     n = scrie_jurnal(cale, '20261230_120000', 1, interventie_completa())
     randuri = list(csv.DictReader(io.open(cale, encoding='utf-8', newline='')))
-    assert n == 12 and len(randuri) == 12
+    assert n == 11 and len(randuri) == 11
     assert list(randuri[0]) == list(COLOANE_JURNAL)
-    assert (randuri[0]['eveniment'], randuri[0]['subiect'], randuri[0]['t_s']) == (ALARMA, 'I1',
-                                                                                  '0.0')
+    assert (randuri[0]['eveniment'], randuri[0]['subiect'],
+            randuri[0]['t_s']) == (ALARMA, 'I1', '0.0')
     assert randuri[0]['serie'] == '20261230_120000' and randuri[0]['misiune'] == '1'
 
 
@@ -144,7 +143,7 @@ def test_a_second_mission_is_appended_under_the_same_header(tmp_path):
     text = io.open(cale, encoding='utf-8').read()
     assert text.count('serie,misiune') == 1
     randuri = list(csv.DictReader(io.StringIO(text)))
-    assert [r['misiune'] for r in randuri].count('2') == 12
+    assert [r['misiune'] for r in randuri].count('2') == 11
 
 
 def test_writing_nothing_does_not_create_a_file(tmp_path):
@@ -208,3 +207,24 @@ def test_sorting_does_not_disturb_the_journal_it_was_asked_of():
     j.adauga(1.0, 'misiune', ALARMA, 'I1')
     j.ordonat()
     assert [e.eveniment for e in j.evenimente] == [PREDARE, ALARMA]
+
+
+def test_an_intervention_that_ended_in_the_detention_building_reads_as_isolated():
+    from jurnal import rezultat_interventie
+    assert rezultat_interventie(interventie_completa(), 'I1') == 'IZOLAT'
+
+
+def test_an_intervention_is_named_after_the_last_mark_it_reached():
+    from jurnal import rezultat_interventie
+    j = Jurnal()
+    j.adauga(1.0, 'misiune', DETECTIE, 'I2')
+    assert rezultat_interventie(j, 'I2') == 'NEOPRIT'
+    j.adauga(8.0, 'interceptare', BLOCARE, 'I2')
+    assert rezultat_interventie(j, 'I2') == 'OPRIT'
+    j.adauga(15.0, 'predare', PREDARE, 'I2')
+    assert rezultat_interventie(j, 'I2') == 'PREDAT'
+
+
+def test_somebody_who_was_never_seen_reads_as_not_detected():
+    from jurnal import rezultat_interventie
+    assert rezultat_interventie(Jurnal(), 'I3') == 'NEDETECTAT'

@@ -39,8 +39,8 @@ def test_a_breach_nobody_took_over_leaves_the_mission_incomplete():
 
 
 def test_an_objective_left_unguarded_leaves_the_mission_incomplete():
-    assert stare_finala(**dict(SECURA, paza_ok=False)) == (INCOMPLET,
-                                                           'the objective was left unguarded')
+    assert stare_finala(**dict(SECURA, paza_ok=False)) == (
+        INCOMPLET, 'the objective was left unguarded')
 
 
 def test_an_ugv_that_did_not_go_back_on_patrol_leaves_the_mission_incomplete():
@@ -77,8 +77,8 @@ def test_a_mission_with_its_tasks_done_but_the_base_not_secured_becomes_partial(
 
 
 def test_a_mission_lost_at_the_interception_keeps_its_own_reason():
-    assert rezultat_final('PARTIALA', INCOMPLET, 'I2: timed out', 'x') == ('PARTIALA',
-                                                                          'I2: timed out')
+    assert rezultat_final('PARTIALA', INCOMPLET, 'I2: timed out', 'x') == (
+        'PARTIALA', 'I2: timed out')
     assert rezultat_final('OPRITA', INCOMPLET, 'radio', 'x') == ('OPRITA', 'radio')
 
 

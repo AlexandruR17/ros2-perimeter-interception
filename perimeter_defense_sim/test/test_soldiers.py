@@ -6,7 +6,8 @@ import os
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
 from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breaches_to_hold,
                                             can_see, can_send_holder, holder_to_recall,
-                                            loop_waypoints, pick_captive, pursuit_step,
+                                            loop_waypoints, nearest_breach, pick_captive,
+                                            pursuit_step,
                                             reported_state)
 from perimeter_defense_world.geometry import load_layout
 
@@ -148,3 +149,26 @@ def test_with_nothing_sealed_yet_the_last_one_sent_is_called_back():
 
 def test_with_nobody_holding_a_breach_there_is_nobody_to_call_back():
     assert holder_to_recall([], {}, ['north']) is None
+
+
+def test_somebody_first_seen_at_a_breach_came_through_that_breach():
+    centres = {'north': (30.5, 27.2), 'west': (4.0, 13.5)}
+    assert nearest_breach(centres, (30.0, 26.0), 12.0) == 'north'
+    assert nearest_breach(centres, (5.0, 14.0), 12.0) == 'west'
+
+
+def test_the_nearest_breach_wins_when_two_are_within_reach():
+    centres = {'north': (30.5, 27.2), 'east': (36.0, 24.0)}
+    assert nearest_breach(centres, (35.0, 24.5), 12.0) == 'east'
+
+
+def test_somebody_who_turns_up_in_the_middle_of_the_base_came_through_no_breach():
+    assert nearest_breach({'north': (30.5, 27.2)}, (20.5, 9.2), 12.0) is None
+
+
+def test_with_no_breaches_at_all_nobody_came_through_one():
+    assert nearest_breach({}, (30.0, 26.0), 12.0) is None
+
+
+def test_a_breach_exactly_at_the_limit_still_counts():
+    assert nearest_breach({'north': (0.0, 0.0)}, (12.0, 0.0), 12.0) == 'north'
