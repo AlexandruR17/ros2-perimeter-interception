@@ -5,7 +5,7 @@
 #   scripts/make_p3_kit.sh --update [kit folder]                 later: refreshes the files of this repository
 #
 # Kit folder: ~/p3_rizea_marian_alexandru by default. Copied from the repository:
-#   p3/config.sh, p3/CITESTE.md, p3/interfete.md                              -> kit folder
+#   p3/config.sh, p3/CITESTE.md, p3/interfete.md, p3/SCHELET.md                -> kit folder
 #   p3/noduri/{misiune,pas,pas_predare,emulator,decizie}.py                    -> kit folder/noduri/
 #   p3/date/scenarii.json                                                      -> kit folder/date/
 #   the perimeter_defense* packages                                            -> kit folder/ws/src/
@@ -37,7 +37,7 @@ else
     rm -f "$DEST"/rezultate/*.csv "$DEST"/rezultate/*.md     # results of the course example
 fi
 
-cp "$REPO/p3/config.sh" "$REPO/p3/CITESTE.md" "$REPO/p3/interfete.md" "$DEST/"
+cp "$REPO/p3/config.sh" "$REPO/p3/CITESTE.md" "$REPO/p3/interfete.md" "$REPO/p3/SCHELET.md" "$DEST/"
 for n in "${NODURI[@]}"; do
     cp "$REPO/p3/noduri/$n" "$DEST/noduri/"
 done
