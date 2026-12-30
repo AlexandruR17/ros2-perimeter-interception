@@ -115,6 +115,14 @@ class Jurnal:
                 return e.t_s
         return None
 
+    def detaliu(self, eveniment: str, subiect: str) -> str:
+        """What was written beside the first such event: the UGV an incident was
+        allocated to, the soldier who arrived, the reason of a decision."""
+        for e in self.evenimente:
+            if e.eveniment == eveniment and e.subiect == subiect:
+                return e.detaliu
+        return ''
+
     def ultima(self, eveniment: str, subiect: str) -> Optional[float]:
         for e in reversed(self.evenimente):
             if e.eveniment == eveniment and e.subiect == subiect:
@@ -157,8 +165,12 @@ def rand_interventie(jurnal: Jurnal, serie: str, misiune, intrus: str,
     The breach marks are about the breach, not about the person, so they are
     read under the breach's own name: two people through the same breach share
     one sealing.
+
+    The UGV is not given in the scenario: the rule picks it while the mission
+    runs, so it is read back from the allocation the journal recorded.
     """
-    rand = dict(serie=serie, misiune=str(misiune), intrus=intrus, track=track, robot=robot,
+    rand = dict(serie=serie, misiune=str(misiune), intrus=intrus, track=track,
+                robot=robot or jurnal.detaliu(ALOCARE, intrus),
                 bresa=bresa, rezultat=rezultat)
     for ev, col in MARCI:
         subiect = bresa if ev == BRESA_FIXATA else intrus

@@ -741,7 +741,7 @@ class MisiuneFOB3(Misiune):
         randuri = [jurnal.rand_interventie(
             self.jur, self.serie, self.misiune, s['id'],
             track=f'T{self.legat[s["id"]]}' if self.legat.get(s['id']) else '',
-            robot=str(s.get('robot', '')), bresa=str(s.get('bresa', 'north')),
+            bresa=str(s.get('bresa', 'north')),
             rezultat=jurnal.rezultat_interventie(self.jur, s['id'])) for s in sarcini]
         try:
             jurnal.scrie_jurnal(self.cale_langa_misiuni('jurnal'), self.serie, self.misiune,

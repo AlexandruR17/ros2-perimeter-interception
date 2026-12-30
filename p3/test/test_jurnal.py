@@ -241,3 +241,23 @@ def test_the_wait_of_the_second_incident_is_the_time_he_walked_on_free():
     j.adauga(31.5, 'interceptare', BLOCARE, 'I2')
     r = rand_interventie(j, 's', 1, 'I2')
     assert (r['reactie_s'], r['asteptare_s'], r['interceptare_s']) == ('1.9', '20.1', '7.5')
+
+
+def test_detaliul_primului_eveniment():
+    j = Jurnal()
+    j.adauga(3.0, 'misiune', ALOCARE, 'I1', 'lup2')
+    j.adauga(9.0, 'misiune', ALOCARE, 'I1', 'lup3')
+    assert j.detaliu(ALOCARE, 'I1') == 'lup2'
+    assert j.detaliu(ALOCARE, 'I2') == ''
+    assert j.detaliu(BLOCARE, 'I1') == ''
+
+
+def test_robotul_vine_din_alocare():
+    j = Jurnal()
+    j.adauga(0.0, 'emulator', ALARMA, 'I1', 'north breach')
+    j.adauga(3.0, 'misiune', ALOCARE, 'I1', 'lup3')
+    assert rand_interventie(j, 's', 1, 'I1')['robot'] == 'lup3'
+    # Given one, the caller's own value wins: the journal is only the fallback.
+    assert rand_interventie(j, 's', 1, 'I1', robot='lup2')['robot'] == 'lup2'
+    # Nothing allocated: the column stays empty instead of inventing a UGV.
+    assert rand_interventie(j, 's', 1, 'I2')['robot'] == ''

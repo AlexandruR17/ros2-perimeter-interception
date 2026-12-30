@@ -98,6 +98,11 @@ aceeași redirectare ca ele:
 decizie: în secundele acelea nu gândește nimeni, persoana merge. Pentru al doilea intrus dintr-o
 misiune nominală iese în jur de 20 s, iar aceea este exact miza deciziei de la secțiunea 5.
 
+`reactie_s` iese aproape de zero, și nu e o scăpare: detecția este emulată (secțiunea 2), deci nodul
+vede persoana la breșă din prima clipă în care intră. Faza rămâne în tabel pentru că aici s-ar vedea
+întârzierea unui lanț de percepție real, dacă acesta ar înlocui emulatorul. Coloana `robot` nu vine
+din scenariu, ci din alocarea pe care a făcut-o regula în timpul misiunii.
+
 **Pașii nemăsurați.** `pregateste_misiunea()` aduce sistemul în starea de început: închide incidentul
 anterior (ținte neutralizate, piste pierdute închise de operator cu `CLOSE <id>`), golește tasking-ul
 C2 și așteaptă ca ambii UGV să fie din nou în patrulare, cu fix radio și fără nicio amenințare în
