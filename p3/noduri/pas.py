@@ -62,6 +62,9 @@ R = RoleAssignment
 ENGAGED = (R.INTERCEPT, R.WARN, R.CONTACT)
 ROLE_NAMES = {v: k for k, v in vars(R).items() if k.isupper() and isinstance(v, int)}
 THREAT = (Track.STATE_ALERT, Track.STATE_TRACKED, Track.STATE_LOST)
+# Nobody the step has to deal with any more: not in yet, or already taken over by the
+# personnel ('custody' while a soldier walks him to the cell, 'removed' once he is in it).
+PLECAT = ('waiting', 'custody', 'removed')
 
 
 def callsign(robot):
@@ -207,7 +210,7 @@ class Pas(PasMasurat):
         mission) the one walking closest to the target track."""
         if self.sarcina and self.sarcina.get('id') in self.intrusi:
             return self.sarcina['id']
-        vii = {k: v for k, v in self.intrusi.items() if v[2] not in ('waiting', 'removed')}
+        vii = {k: v for k, v in self.intrusi.items() if v[2] not in PLECAT}
         if not vii:
             return None
         t = self.tracks.get(self.target)
@@ -543,7 +546,7 @@ class Pas(PasMasurat):
         # 1.5 m to a person; the allocator does it, this step checks that it happened.
         self.get_logger().error(f'SAFE STATE required: {motiv}')
         guard = self.guard()
-        him = self.fresh_intruder() if self.intruder_state != 'removed' else None
+        him = self.fresh_intruder() if self.intruder_state not in PLECAT else None
         close = [r for r in self.robots if him is not None and self.fresh_truth(r) is not None
                  and math.dist(self.fresh_truth(r), him) < self.g('min_m') - 0.3]
         if guard and not close:

@@ -26,7 +26,9 @@ replaces both:
     way (he waits while a UGV is within 0.9 m ahead of him). They are not in
     Gazebo, so the lidar and the Nav2 costmaps do not see them;
   * once a track is neutralized (/threats/neutralize, the hand-over to the GIR)
-    the intruder it belongs to is taken away: no more detections from him;
+    the intruder it belongs to is in custody: no more detections from him, and he
+    walks with the soldier who took him over until that soldier reports him in the
+    cell (/sim/actors/<id>/escort), which is when he leaves the simulation;
   * every intruder is also published on /sim/actors/<id>/pose and
     /sim/actors/<id>/state, the topics a Gazebo actor would publish, so the
     soldiers of the GIR can walk to the person they were sent to and report on
@@ -62,9 +64,13 @@ from perimeter_defense_world.geometry import load_layout
 from saii4 import DIR_PROIECT, EmulatorBaza, ruleaza
 
 VISIBLE = ('walking', 'stopped', 'at_objective', 'blocked')
+# Handed over to the personnel and walked to the detention building: he is held, he is no
+# longer detected, and he is still a body in the base until he is inside the building.
+CUSTODIE = 'custody'
 # The state of an intruder, in the words a Gazebo actor uses, for the soldier controller.
 STARE_ACTOR = {'waiting': 'waiting', 'walking': 'walking', 'stopped': 'stopped',
                'at_objective': 'reached_target', 'hidden': 'hidden', 'removed': 'detained',
+               CUSTODIE: 'captured',      # taken over, on his way to the cell
                'blocked': 'stopped'}      # standing at a breach the reinforcement team sealed
 
 
@@ -131,6 +137,8 @@ class Emulator(EmulatorBaza):
         self.t_last = None
         self.robot_pos = {}
         self.track_pos = {}                # track id -> last position, to find whom a neutralize hits
+        self.escorta = {}                  # intruder id -> the soldier walking him, or 'cell'
+        self.soldat_pos = {}               # soldier -> position, so his captive walks with him
 
         self.det_pub = self.create_publisher(DetectionArray, '/perimeter/detections', 10)
         # One pair of actor topics per intruder of the whole file: the nodes are created once,
@@ -139,6 +147,14 @@ class Emulator(EmulatorBaza):
         for nume in self.toti_intrusii():
             self.actor_pub[nume] = (self.create_publisher(Pose, f'/sim/actors/{nume}/pose', 10),
                                     self.create_publisher(String, f'/sim/actors/{nume}/state', 10))
+            # Which soldier is walking him, the topic a Gazebo actor would follow: his name
+            # while he is being escorted, then 'cell' when he is at the detention building.
+            self.create_subscription(String, f'/sim/actors/{nume}/escort',
+                                     lambda m, n=nume: self.escorta.__setitem__(n, m.data.strip()), 10)
+        for soldat in self.layout.soldiers:
+            self.create_subscription(Pose, f'/sim/actors/{soldat}/pose',
+                                     lambda m, s=soldat: self.soldat_pos.__setitem__(
+                                         s, (m.position.x, m.position.y)), 10)
         self.truth_pub = self.create_publisher(String, '/sim/emulated/intrusi', 10)
         self.marker_pub = self.create_publisher(MarkerArray, '/sim/truth_markers', 10)
         for r in self.robots:
@@ -202,6 +218,7 @@ class Emulator(EmulatorBaza):
         self.t0 = self.now()
         self.t_last = self.now()
         self.track_pos = {}
+        self.escorta = {}
         cine = 'pasul singur' if singur else f'misiunea {numar}'
         self.get_logger().info(f'{cine} ({sc.get("nume", "")}): ' +
                                ', '.join(f'{i.id} prin bresa {i.bresa} la {i.alarma_s:.0f} s, '
@@ -231,20 +248,20 @@ class Emulator(EmulatorBaza):
         self.track_pos = {int(t.id): (t.position.x, t.position.y) for t in msg.tracks}
 
     def on_neutralize(self, msg):
-        """A track was handed over to the personnel: the intruder behind it is taken away."""
+        """A track was handed over to the personnel: the intruder behind it is in custody."""
         poz = self.track_pos.get(int(msg.data))
         candidati = [i for i in self.intrusi.values() if i.state in VISIBLE]
         if not candidati:
             return
         i = (min(candidati, key=lambda x: math.dist(x.pos, poz)) if poz
              else min(candidati, key=self.distanta_robot))
-        self.set_state(i, 'removed')
+        self.set_state(i, CUSTODIE)
 
     def on_predare(self, msg):
         """The mission says which intruder it handed over (the id, when it knows it)."""
         i = self.intrusi.get(msg.data.strip())
         if i is not None and i.state in VISIBLE:
-            self.set_state(i, 'removed')
+            self.set_state(i, CUSTODIE)
 
     def on_alert(self, msg):
         """Loudspeaker warning of a UGV: the intruder it is aimed at stops (P1, on_warning stop)."""
@@ -335,11 +352,31 @@ class Emulator(EmulatorBaza):
                     if math.dist(i.pos, self.target) <= self.g('target_radius'):
                         i.t_obiectiv = t
                         self.set_state(i, 'at_objective')
+            if i.state == CUSTODIE:
+                self.mers_cu_escorta(i)
         stamp = self.get_clock().now().to_msg()
         self.publica_detectii(stamp)
         self.publica_actorii()
         self.publica_adevarul(t)
         self.publica_marcaje(stamp)
+
+    def mers_cu_escorta(self, i):
+        """A person in custody walks where his escort walks, and stays in the detention
+        building once that soldier reports him in the cell.
+
+        Nothing of the measured behaviour changes before the hand-over: he is out of
+        VISIBLE, so he is not detected from the moment the UGV hands him over, exactly as
+        when he used to be taken out of the simulation there. What changes is that the
+        soldier now has somebody to walk to the cell, which is what closes the custody
+        chain the mission reads on /perimeter/custody.
+        """
+        cine = self.escorta.get(i.id, '')
+        if cine == 'cell':
+            self.set_state(i, 'removed')
+            return
+        p = self.soldat_pos.get(cine)
+        if p is not None:
+            i.pos = p
 
     def publica_actorii(self):
         """Where each person is and what he is doing, for the soldier controller."""
@@ -394,7 +431,9 @@ class Emulator(EmulatorBaza):
             body.pose.position.z = 0.9
             body.scale.x = body.scale.y = 0.5
             body.scale.z = 1.8
-            rgba = (0.5, 0.5, 0.5, 0.5) if i.state == 'hidden' else (0.9, 0.1, 0.1, 0.8)
+            rgba = ((0.5, 0.5, 0.5, 0.5) if i.state == 'hidden' else
+                    (0.1, 0.3, 0.9, 0.8) if i.state == CUSTODIE else   # held, walking to the cell
+                    (0.9, 0.1, 0.1, 0.8))
             body.color.r, body.color.g, body.color.b, body.color.a = rgba
             label.type = Marker.TEXT_VIEW_FACING
             label.pose.position.z = 2.3

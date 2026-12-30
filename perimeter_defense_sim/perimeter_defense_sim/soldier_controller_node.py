@@ -372,9 +372,14 @@ class SoldierControllerNode(Node):
                 self.get_logger().warn(f'{s.callsign}: T{s.track_id} detained')
                 self.go_back(s)
 
+    def held_by_others(self, s: SoldierState) -> set:
+        """Whom the other soldiers already hold: a person is taken over once, by one man."""
+        return {o.captive for o in self.soldiers.values() if o.captive and o is not s}
+
     def step_dispatched(self, s: SoldierState, now: float) -> None:
+        held = self.held_by_others(s)
         captured = {a: p for a, p in self.intruder_pose.items()
-                    if self.intruder_state.get(a) in CAPTURED_STATES}
+                    if self.intruder_state.get(a) in CAPTURED_STATES and a not in held}
         target = s.path[-1]
         captive = pick_captive(captured, target, self.search_r)
         if captive and math.dist(s.pose, captured[captive]) <= self.pickup_d:
@@ -392,7 +397,9 @@ class SoldierControllerNode(Node):
             self.go_back(s)
 
     def nearest_intruder(self, s: SoldierState) -> Optional[str]:
-        cands = {a: p for a, p in self.intruder_pose.items() if self.intruder_state.get(a) in FREE_INTRUDER}
+        held = self.held_by_others(s)
+        cands = {a: p for a, p in self.intruder_pose.items()
+                 if self.intruder_state.get(a) in FREE_INTRUDER and a not in held}
         return min(cands, key=lambda a: math.dist(cands[a], s.pose), default=None)
 
     def step_responding(self, s: SoldierState, now: float) -> None:
