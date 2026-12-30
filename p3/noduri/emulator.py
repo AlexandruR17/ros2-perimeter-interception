@@ -150,7 +150,7 @@ class Emulator(EmulatorBaza):
             # Which soldier is walking him, the topic a Gazebo actor would follow: his name
             # while he is being escorted, then 'cell' when he is at the detention building.
             self.create_subscription(String, f'/sim/actors/{nume}/escort',
-                                     lambda m, n=nume: self.escorta.__setitem__(n, m.data.strip()), 10)
+                                     lambda m, n=nume: self.pe_escorta(n, m.data.strip()), 10)
         for soldat in self.layout.soldiers:
             self.create_subscription(Pose, f'/sim/actors/{soldat}/pose',
                                      lambda m, s=soldat: self.soldat_pos.__setitem__(
@@ -256,6 +256,20 @@ class Emulator(EmulatorBaza):
         i = (min(candidati, key=lambda x: math.dist(x.pos, poz)) if poz
              else min(candidati, key=self.distanta_robot))
         self.set_state(i, CUSTODIE)
+
+    def pe_escorta(self, nume, cine):
+        """Who is walking this person, from the soldier himself.
+
+        'cell' is believed only about somebody already in custody. A soldier left over
+        from the mission before keeps reporting the man he was walking, and the intruder
+        of this mission carries the same id: without this he would be put in the cell
+        without anyone ever having taken him over, and the mission would read a custody
+        chain that nobody walked.
+        """
+        i = self.intrusi.get(nume)
+        if i is None or (cine == 'cell' and i.state != CUSTODIE):
+            return
+        self.escorta[nume] = cine
 
     def on_predare(self, msg):
         """The mission says which intruder it handed over (the id, when it knows it)."""

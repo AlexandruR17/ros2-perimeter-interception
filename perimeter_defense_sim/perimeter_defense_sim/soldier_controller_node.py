@@ -479,6 +479,14 @@ class SoldierControllerNode(Node):
         """
         for st in self.holders():
             self.send_home(st)
+        # A man still walking somebody to the cell belongs to the mission that is over.
+        # Left alone he keeps reporting that person in custody and keeps publishing
+        # 'cell' on his escort topic - and the next mission's intruder carries the same
+        # id, so he would be put in the cell without anyone ever having taken him over.
+        for st in self.soldiers.values():
+            if st.captive or st.mode in ('escorting', 'handover'):
+                self.go_back(st)
+        self.intruder_state = {}
         self.crossed, self.held_since, self.first_seen = [], {}, {}
         self.held, self.sealed_others = [], []
         self.publish_held([])
