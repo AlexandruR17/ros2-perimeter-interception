@@ -39,6 +39,7 @@ de aici vine decizia măsurată la secțiunea 5: ce incident se tratează întâ
 | 4–5. apropierea și interceptarea | `noduri/pas.py`, pasul din P2 | **da**, ca la P2 |
 | 6. somația și menținerea contactului | tot în `noduri/pas.py`: condiția de succes cere ca alocatorul să fi trecut la WARN sau CONTACT | **da** |
 | 7–8. cererea de personal, sosirea militarului GIR, confirmarea operatorului, predarea, revenirea la patrulare | `noduri/pas_predare.py` | **da**, pas nou în P3 |
+| după P1: izolarea persoanei în clădirea de detenție și preluarea breșei de către un militar | starea finală a misiunii (`incheie`, `noduri/final.py`) | nu ca pas; este condiția de încheiere a misiunii |
 
 **Ce rulează pentru o sarcină.** `executa_sarcina(s)` leagă sarcina de track-ul urmăritorului, apoi
 rulează cei doi pași măsurați, în ordine: întâi interceptarea, apoi predarea. Sarcina este reușită
@@ -49,9 +50,53 @@ pornește, iar misiunea trece la `trateaza_esec` (secțiunea 4).
 o sarcină de prima țintă nouă apărută la cel mult 12 m de breșa sarcinii, dintre sarcinile a căror
 alarmă a trecut deja. Se folosesc numai poziții estimate, niciodată cele adevărate.
 
-**Când este misiunea completă.** Când toate sarcinile au fost servite: `COMPLETA`. Dacă o persoană
-rămâne neservită (a ajuns la depozit sau nu a mai fost găsită), misiunea este `PARTIALA`; dacă
-legătura radio cu un robot se pierde, misiunea se oprește în stare sigură (`OPRITA`).
+**Când este misiunea completă.** Sarcinile confirmate nu mai sunt de ajuns. O persoană predată
+militarului este încă în mijlocul bazei, iar gaura prin care a intrat este tot gaură: următorul intră
+pe acolo la fel. Misiunea este `COMPLETA` numai dacă sarcinile au fost confirmate **și** starea
+finală este `SECURIZAT`, adică toate patru deodată, verificate pe lume și nu pe sarcini:
+
+1. **niciun ostil liber în perimetru** — orice țintă ostilă dinăuntrul gardului este fie în custodie,
+   fie a ieșit;
+2. **fiecare persoană oprită este izolată** — `Custody.DETAINED`, adică escorta chiar a dus-o în
+   clădirea de detenție, nu doar a preluat-o de la robot;
+3. **fiecare breșă folosită este ținută de un om** — un militar GIR la post în dreptul ei, înăuntrul
+   gardului și cu fața spre afară, ținută douăzeci de secunde, de unde se consideră fixată
+   (`/perimeter/sealed`);
+4. **obiectivul a rămas păzit tot timpul și ambii UGV sunt înapoi în patrulare**.
+
+Dacă o persoană rămâne neservită (a ajuns la depozit sau nu a mai fost găsită), misiunea este
+`PARTIALA`; dacă legătura radio cu un robot se pierde, misiunea se oprește în stare sigură (`OPRITA`).
+Dacă sarcinile au fost confirmate dar baza nu a fost securizată, misiunea trece pe `PARTIALA`, cu
+motivul care spune care condiție a lipsit.
+
+**De ce sunt în coloane separate.** În `rezultate/misiuni.csv` stau și `rezultat`, și `stare_finala`,
+cu `izolati` și `brese_preluate` ca „2/2" și cu `t_securizat_s`. Una măsoară decizia, cealaltă
+logistica de după ea. Dacă o misiune se pierde fiindcă un militar a mers încet spre clădirea de
+detenție, vreau să se vadă negru pe alb că nu regula care a ales ordinea a greșit; altfel comparația
+de la secțiunea 6 ar putea fi contestată de oricine.
+
+**Cât se așteaptă.** Starea finală se verifică la sfârșitul misiunii, după ce durata ei a fost deja
+măsurată, deci așteptarea nu umflă durata. Escortarea și militarul trimis la breșă pleacă în timpul
+misiunii și lucrează în paralel cu ea, așa că de așteptat rămâne numai coada: `stare_finala_s`, 90 s,
+și se termină în clipa în care condiția e îndeplinită. O misiune deja pierdută nu este ținută în loc:
+atunci starea finală este doar citită, o singură dată, și trecută în coloane ca informație.
+
+**Jurnalul.** Fiecare schimbare de stare este trecută într-un jurnal: trecerea gardului, detecția,
+verdictul IFF, decizia cu motivul ei, alocarea, blocarea cu marja, cererea de personal, sosirea
+militarului, predarea, escortarea, izolarea, preluarea și fixarea breșei, eșecul, pierderea țintei,
+reluarea incidentului, starea sigură și starea finală. Ies două fișiere, lângă rezultate și urmând
+aceeași redirectare ca ele:
+
+- `rezultate/misiuni_jurnal.csv` — un rând pe eveniment, în ordinea în care s-au petrecut:
+  `serie,misiune,t_s,sursa,eveniment,subiect,detaliu`;
+- `rezultate/misiuni_interventii.csv` — un rând pe intervenție, cu momentele de mai sus întoarse în
+  durata fiecărei faze: `reactie_s` (de la alarmă la identificare), `asteptare_s` (cât a mai mers
+  liber până i-a venit rândul), `interceptare_s` (cât i-a luat robotului să ajungă în față),
+  `predare_s`, `izolare_s` și `total_s`.
+
+`asteptare_s` este faza pe care o decide chiar ordinea incidentelor, și de aceea nu se numește timp de
+decizie: în secundele acelea nu gândește nimeni, persoana merge. Pentru al doilea intrus dintr-o
+misiune nominală iese în jur de 20 s, iar aceea este exact miza deciziei de la secțiunea 5.
 
 **Pașii nemăsurați.** `pregateste_misiunea()` aduce sistemul în starea de început: închide incidentul
 anterior (ținte neutralizate, piste pierdute închise de operator cu `CLOSE <id>`), golește tasking-ul
@@ -83,14 +128,17 @@ alocatorul își alegea singur cea mai urgentă țintă și ignora alegerea coor
 | Baza FOB-3 | gardul, breșele, clădirile, depozitul, plus decorul (stâlpi de iluminat, poarta cu gheretă și barieră, parapeți, camioane parcate, antene, rezervoare), toate din `perimeter_defense_world` | — | relieful și vegetația detaliată; decorul are numai parte vizuală, fără coliziuni, ca să nu schimbe harta |
 | Intrușii (2–3 pe misiune) | — | `noduri/emulator.py`: trasee A* de la breșă la depozit, viteze din `date/scenarii.json`; merg toți în același timp; nu trec prin UGV-ul aflat în fața lor | actorii animați din Gazebo; intrușii ca obstacole în costmap-urile Nav2 |
 | Detecția persoanelor | — | `noduri/emulator.py`: `/perimeter/detections` (`DetectionArray`, reperul `map`, 10 Hz, zgomot 0,10 m) | senzorul de gard, detectorul lidar |
+| Prin ce breșă a intrat cineva | — | senzorul de gard nu rulează cu detecție emulată, așa că breșa se deduce din locul în care ținta a fost văzută prima oară: cea mai apropiată breșă, dacă este la cel mult 12 m (`nearest_breach`). Aceeași deducție o face și misiunea când leagă sarcina de track | senzorul de gard propriu-zis (`/perimeter/fence_alert`); nodul militarilor îl ascultă totuși, ca să meargă și cu percepția întreagă |
 | **Sursa de informație a deciziei** | — | pozițiile și vitezele estimate de `tracker` (filtru Kalman peste detecțiile cu zgomot) și pozițiile proprii ale UGV-urilor din `/fleet/transponders` (eroare circa 1 m) | — |
 | Urmărirea, IFF, alocarea | nodurile reale `tracker`, `iff`, `interceptor_allocator` (contribuția mea) | — | — |
 | Reacția intrusului la somație | — | se oprește la o avertizare (`/fleet/alerts`, ROBOT_WARNING) emisă la sub 3 m de el, de un UGV aflat la sub 5 m | ocolirea, ignorarea |
-| Militarii GIR-1 ... GIR-5 | actori în Gazebo, ficși la posturile din `zones.yaml`, cu transponder și rapoarte radio (`soldier_controller`); pleacă doar când un UGV în contact cere personal, iar cel mai apropiat liber este trimis | poziția intrușilor pe care îi văd: `/sim/actors/<id>/pose`, de la emulator, pentru că intrușii nu sunt actori | cei trei soldați în patrulare (`soldiers:=false`) |
+| Militarii GIR-1 ... GIR-5 | actori în Gazebo, ficși la posturile din `zones.yaml`, cu transponder și rapoarte radio (`soldier_controller`); pleacă când un UGV în contact cere personal, iar cel mai apropiat liber este trimis; unul este trimis și să țină breșa prin care s-a intrat, înăuntrul gardului la 1,5 m și cu fața spre afară, iar după 20 s de ținut breșa se consideră fixată | poziția intrușilor pe care îi văd: `/sim/actors/<id>/pose`, de la emulator, pentru că intrușii nu sunt actori | cei trei soldați în patrulare (`soldiers:=false`) |
+| Cine are voie să plece la o breșă | predarea are întâietate: un militar pleacă la o breșă numai cât timp rămân liberi mai mult de `handover_reserve` (1) militari, iar dacă o predare nu mai găsește pe nimeni liber, unul este chemat înapoi de pe breșă — întâi cel de pe o breșă deja fixată | — | — |
 | Confirmarea operatorului | — | `noduri/pas_predare.py` publică `HANDOVER T<id>` pe `/c2/ack` în numele operatorului (`confirmare:=auto`); cu `confirmare:=manual` o dă un om | interfața grafică a operatorului |
 | Legătura radio | canalul radio simulat (`radio_channel`), monitorul de legătură la bord | — | bruiajul |
 | Echipa de intervenție din afara bazei (opțională, `INTERVENTIE=true`) | duba, cei doi cercetași (modele cu tracțiune diferențială) și cei trei militari (actori animați) sunt corpuri în Gazebo, iar nodul le citește pozițiile din simulare, nu le presupune | `reinforcement`: sirena (`/base/siren`), duba care intră pe drumul de acces și oprește în fața porții la secunda 30, trei militari care coboară în linie și intră pe poartă, doi roboți de cercetare care caută breșele pe o pistă la 1 m în afara gardului, raportează breșa găsită și cer un militar care o păzește până la fixare (`/perimeter/sealed`) | planificarea Nav2: duba și cercetașii merg pe geometria fixă din `reinforcement.py`, nu pe plan, ca să nu mai pun trei stive Nav2 pe aceeași mașină |
-| Escortarea la celulă | militarul care a preluat persoana pleacă spre clădirea de detenție, apoi se întoarce la postul lui | — | starea `detained` nu este măsurată: sarcina se încheie la predare |
+| Escortarea la celulă | militarul care a preluat persoana o duce la clădirea de detenție și raportează `Custody.DETAINED`, apoi se întoarce la postul lui | — | — |
+| Izolarea și breșa preluată | ambele intră în **starea finală** a misiunii (secțiunea 1): sarcina nu se mai încheie la predare, iar misiunea nu este `COMPLETA` dacă persoana nu a ajuns în clădirea de detenție sau dacă breșa nu a fost ținută de un om | — | — |
 
 Valorile adevărate (pozițiile reale ale intrușilor, timpii lor până la depozit) sunt publicate de
 emulator pe `/sim/emulated/intrusi` și sunt citite **numai** de `evalueaza()`, la finalul fiecărei
@@ -477,11 +525,18 @@ ros2 run perimeter_defense_world render_ortho --variant night --out maps/fob3_or
    încheie la confirmarea operatorului, fără a măsura escortarea până la celulă.
 
 ## Clipul (opțional)
-Clipul nu este în arhivă: filmarea merge separat, într-o prezentare (PPT), ca să nu umflu arhiva cu
-un fișier video. Are două părți. Prima este o misiune nominală întreagă, de la prima breșă până la
-predarea ultimului intrus militarului GIR. A doua este aceeași misiune rulată cu echipa de
-intervenție din afara bazei (`INTERVENTIE=true`): sirena, duba care oprește în fața porții, militarii
-coborâți în linie și cei doi cercetași care caută breșele pe pista din afara gardului.
+Clipul este în arhivă, la `dovezi/clip.mp4`, așa cum cere documentul P3: în afara arhivei nu pleacă
+niciun fișier. La etapa 1 îl trimisesem separat, într-o prezentare, ca să nu umflu arhiva; am
+înțeles din feedback că mărimea nu se depunctează și că tot ce ține de etapă stă în arhiva ei, așa
+că l-am mutat înăuntru.
 
-Totul se vede și rulând pașii din secțiunea 3: `./1_mediu.sh` deschide Gazebo și RViz, iar
-`./4_misiune.sh 1` arată o misiune întreagă în jur de un minut.
+Clipul arată o misiune nominală întreagă, până la starea finală, nu doar până la predare: prima
+breșă, interceptarea, militarul GIR care preia persoana, escortarea ei la clădirea de detenție și
+militarul rămas în dreptul breșei până când breșa se consideră fixată. La final se vede pe tabloul
+de comandă `PERIMETRU SECURIZAT`, care este chiar condiția din secțiunea 4.
+
+Aceeași misiune se vede și rulând pașii din secțiunea 3: `./1_mediu.sh` deschide Gazebo și RViz, iar
+`./4_misiune.sh 1` arată o misiune întreagă. Cu `INTERVENTIE=true ./1_mediu.sh` pornește și echipa
+din afara bazei, cu sirena, duba oprită în fața porții, militarii coborâți în linie și cei doi
+cercetași care caută breșele pe pista din afara gardului; aceea este o demonstrație, nu o
+măsurătoare, și nu intră în comparație.
