@@ -11,7 +11,7 @@ from final import (INCOMPLET, SECURIZAT, lipsa, numara, rezultat_final,   # noqa
                    stare_finala)
 
 SECURA = dict(ostili_liberi=[], opriti=['I1', 'I2'], izolati=['I1', 'I2'],
-              brese_folosite=['north', 'west'], brese_fixate=['north', 'west'],
+              brese_folosite=['north', 'west'], brese_preluate=['north', 'west'],
               paza_ok=True, ugvuri=['lup2', 'lup3'], la_patrulare=['lup2', 'lup3'])
 
 
@@ -24,7 +24,7 @@ def test_a_mission_with_nothing_to_do_is_secured():
 
 
 def test_someone_loose_in_the_perimeter_outranks_every_other_complaint():
-    stare, motiv = stare_finala(**dict(SECURA, ostili_liberi=['T4'], izolati=[], brese_fixate=[]))
+    stare, motiv = stare_finala(**dict(SECURA, ostili_liberi=['T4'], izolati=[], brese_preluate=[]))
     assert stare == INCOMPLET and motiv == 'hostile loose in the perimeter: T4'
 
 
@@ -34,7 +34,7 @@ def test_a_person_handed_over_but_not_locked_up_leaves_the_mission_incomplete():
 
 
 def test_a_breach_nobody_took_over_leaves_the_mission_incomplete():
-    stare, motiv = stare_finala(**dict(SECURA, brese_fixate=['north']))
+    stare, motiv = stare_finala(**dict(SECURA, brese_preluate=['north']))
     assert stare == INCOMPLET and motiv == 'breach not taken over by the personnel: west'
 
 

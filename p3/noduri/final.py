@@ -41,7 +41,7 @@ def lipsa(ceruti: Iterable[str], obtinuti: Iterable[str]) -> list:
 
 def stare_finala(ostili_liberi: Sequence[str] = (),
                  opriti: Sequence[str] = (), izolati: Iterable[str] = (),
-                 brese_folosite: Sequence[str] = (), brese_fixate: Iterable[str] = (),
+                 brese_folosite: Sequence[str] = (), brese_preluate: Iterable[str] = (),
                  paza_ok: bool = True, la_patrulare: Sequence[str] = (),
                  ugvuri: Sequence[str] = ()) -> Tuple[str, str]:
     """(state, reason). The reason names the first condition that is not met.
@@ -55,9 +55,9 @@ def stare_finala(ostili_liberi: Sequence[str] = (),
     neizolati = lipsa(opriti, izolati)
     if neizolati:
         return INCOMPLET, 'stopped but not in the detention building: ' + ', '.join(neizolati)
-    nefixate = lipsa(brese_folosite, brese_fixate)
-    if nefixate:
-        return INCOMPLET, 'breach not taken over by the personnel: ' + ', '.join(nefixate)
+    nepreluate = lipsa(brese_folosite, brese_preluate)
+    if nepreluate:
+        return INCOMPLET, 'breach not taken over by the personnel: ' + ', '.join(nepreluate)
     if not paza_ok:
         return INCOMPLET, 'the objective was left unguarded'
     nepatrulare = lipsa(ugvuri, la_patrulare)

@@ -60,8 +60,8 @@ finală este `SECURIZAT`, adică toate patru deodată, verificate pe lume și nu
 2. **fiecare persoană oprită este izolată** — `Custody.DETAINED`, adică escorta chiar a dus-o în
    clădirea de detenție, nu doar a preluat-o de la robot;
 3. **fiecare breșă folosită este ținută de un om** — un militar GIR la post în dreptul ei, înăuntrul
-   gardului și cu fața spre afară, ținută douăzeci de secunde, de unde se consideră fixată
-   (`/perimeter/sealed`);
+   gardului și cu fața spre afară, ținută douăzeci de secunde, de unde se consideră preluată
+   (`/perimeter/breaches_held`);
 4. **obiectivul a rămas păzit tot timpul și ambii UGV sunt înapoi în patrulare**.
 
 Dacă o persoană rămâne neservită (a ajuns la depozit sau nu a mai fost găsită), misiunea este
@@ -144,6 +144,7 @@ alocatorul își alegea singur cea mai urgentă țintă și ignora alegerea coor
 | Echipa de intervenție din afara bazei (opțională, `INTERVENTIE=true`) | duba, cei doi cercetași (modele cu tracțiune diferențială) și cei trei militari (actori animați) sunt corpuri în Gazebo, iar nodul le citește pozițiile din simulare, nu le presupune | `reinforcement`: sirena (`/base/siren`), duba care intră pe drumul de acces și oprește în fața porții la secunda 30, trei militari care coboară în linie și intră pe poartă, doi roboți de cercetare care caută breșele pe o pistă la 1 m în afara gardului, raportează breșa găsită și cer un militar care o păzește până la fixare (`/perimeter/sealed`) | planificarea Nav2: duba și cercetașii merg pe geometria fixă din `reinforcement.py`, nu pe plan, ca să nu mai pun trei stive Nav2 pe aceeași mașină |
 | Escortarea la celulă | militarul care a preluat persoana o duce la clădirea de detenție și raportează `Custody.DETAINED`, apoi se întoarce la postul lui | persoana predată intră **în custodie**: nu mai este detectată din clipa predării (ca până acum), dar rămâne un corp în bază și merge pe unde merge escorta lui, până când aceasta raportează că este în celulă (`/sim/actors/<id>/escort`); abia atunci iese din simulare | — |
 | Izolarea și breșa preluată | ambele intră în **starea finală** a misiunii (secțiunea 1): sarcina nu se mai încheie la predare, iar misiunea nu este `COMPLETA` dacă persoana nu a ajuns în clădirea de detenție sau dacă breșa nu a fost ținută de un om | — | — |
+| Preluarea breșei față de închiderea ei | militarul GIR raportează pe `/perimeter/breaches_held` breșa pe care o ține; închiderea drumului de intrare rămâne treaba echipei de intervenție (`/perimeter/sealed`, `INTERVENTIE=true`) | emulatorul intrușilor citește numai `/perimeter/sealed`, deci un militar la breșă nu schimbă traseul niciunui incident din scenariu | — |
 
 Valorile adevărate (pozițiile reale ale intrușilor, timpii lor până la depozit) sunt publicate de
 emulator pe `/sim/emulated/intrusi` și sunt citite **numai** de `evalueaza()`, la finalul fiecărei

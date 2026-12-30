@@ -41,8 +41,8 @@ SOSIRE = 'SOSIRE'                   # a soldier is on scene, next to the person
 PREDARE = 'PREDARE'                 # the operator confirmed the hand-over
 ESCORTA = 'ESCORTA'                 # the soldier walks him to the detention building
 IZOLARE = 'IZOLARE'                 # he is locked in the detention building
-BRESA_PRELUATA = 'BRESA_PRELUATA'   # a soldier holds the breach he came through
-BRESA_FIXATA = 'BRESA_FIXATA'       # the breach was held long enough to count as sealed
+BRESA_PRELUATA = 'BRESA_PRELUATA'   # the breach he came through was taken over by a soldier
+BRESA_FIXATA = 'BRESA_FIXATA'       # the reinforcement team closed the way in (intervention only)
 PIERDERE = 'PIERDERE'               # the track was lost
 RELUARE = 'RELUARE'                 # the incident was taken up again
 ESEC = 'ESEC'                       # the failure of the exercise was injected
@@ -55,7 +55,7 @@ COLOANE_JURNAL = ('serie', 'misiune', 't_s', 'sursa', 'eveniment', 'subiect', 'd
 MARCI = ((ALARMA, 't_alarma_s'), (DETECTIE, 't_detectie_s'),
          (ALOCARE, 't_alocare_s'), (BLOCARE, 't_blocare_s'),
          (CERERE, 't_cerere_s'), (SOSIRE, 't_sosire_s'), (PREDARE, 't_predare_s'),
-         (IZOLARE, 't_izolare_s'), (BRESA_FIXATA, 't_bresa_s'))
+         (IZOLARE, 't_izolare_s'), (BRESA_PRELUATA, 't_bresa_s'))
 
 # Each phase: its column, and the two marks it is the distance between.
 # The phases, and what each one is really measuring. `asteptare_s` is the one the
@@ -173,7 +173,7 @@ def rand_interventie(jurnal: Jurnal, serie: str, misiune, intrus: str,
                 robot=robot or jurnal.detaliu(ALOCARE, intrus),
                 bresa=bresa, rezultat=rezultat)
     for ev, col in MARCI:
-        subiect = bresa if ev == BRESA_FIXATA else intrus
+        subiect = bresa if ev == BRESA_PRELUATA else intrus
         t = jurnal.prima(ev, subiect) if subiect else None
         rand[col] = '' if t is None else f'{t:.1f}'
     for col, a, b in FAZE:

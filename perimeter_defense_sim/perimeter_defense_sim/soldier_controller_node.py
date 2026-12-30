@@ -21,10 +21,14 @@ Each soldier:
   - holds a breach (P3): when the fence sensor reports a crossing
     (FENCE_BREACH on /perimeter/fence_alert), a soldier is sent to stand inside
     the fence in front of that breach, facing out; after seal_time seconds of
-    holding it the breach counts as sealed (/perimeter/sealed) and nobody else
-    gets in that way. Hand-overs come first: a breach is given a holder only
-    while more than handover_reserve soldiers stay free, and a holder is called
-    back if a hand-over finds nobody else.
+    holding it the breach counts as taken over by the personnel, which he reports
+    on /perimeter/breaches_held. Taking a breach over is not the same as closing
+    it: shutting the way in is the reinforcement team's job (/perimeter/sealed,
+    reinforcement:=true), because the incidents of an exercise are already under
+    way and a man standing at the gap does not send them back. Hand-overs come
+    first: a breach is given a holder only while more than handover_reserve
+    soldiers stay free, and a holder is called back if a hand-over finds nobody
+    else.
 
 Simulated perception and the escort script use the true actor poses; the
 defense algorithms only receive the radio reports and transponder fixes.
@@ -108,12 +112,12 @@ class SoldierControllerNode(Node):
         self.declare_parameter('breach_standoff', 1.5)      # m inside the fence, facing out
         self.declare_parameter('breach_sighting_m', 12.0)   # m: first seen this close to a
                                                             #   breach means he came through it
-        self.declare_parameter('seal_time', 20.0)           # s of holding before it is sealed
+        self.declare_parameter('seal_time', 20.0)           # s of holding before taken over
         self.declare_parameter('handover_reserve', 1)       # soldiers kept free for hand-overs:
         #   five soldiers, two breaches in the scenarios, so two hold the breaches and three
         #   are left, of whom at most two are walking somebody to the detention building at
         #   the same time. A reserve of two would let only one breach be held at a time, and
-        #   the second would never be sealed.
+        #   the second would never be taken over.
 
         g = lambda n: self.get_parameter(n).value   # noqa: E731
         self.layout = load_layout(g('zones_file') or None)
@@ -180,12 +184,12 @@ class SoldierControllerNode(Node):
         self.crossed: List[str] = []                # breaches reported crossed, in order
         self.first_seen: Dict[int, XY] = {}         # track -> where it was first seen
         self.held_since: Dict[str, float] = {}      # breach -> since when a soldier stands on it
-        self.sealed: List[str] = []                 # breaches of ours that count as sealed
-        self.sealed_others: List[str] = []          # what the reinforcement team reported
-        self.sealed_sent = ''                       # the last payload we published ourselves
+        self.held: List[str] = []                   # breaches taken over by our own people
+        self.sealed_others: List[str] = []          # breaches the reinforcement team closed
+        self.held_sent = ''                         # the last payload we published
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
-        self.sealed_pub = self.create_publisher(String, '/perimeter/sealed', latched)
+        self.held_pub = self.create_publisher(String, '/perimeter/breaches_held', latched)
         self.create_subscription(String, '/perimeter/sealed', self.on_sealed, latched)
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
         self.create_subscription(Alert, '/fleet/alerts', self.on_fleet_alert, 10)
@@ -226,7 +230,7 @@ class SoldierControllerNode(Node):
             # for a minute can be taken again; a person nobody takes over walks away.
             h = self.holders()
             cine = holder_to_recall([x.name for x in h], {x.name: x.breach for x in h},
-                                    self.sealed)
+                                    sorted(set(self.held) | set(self.sealed_others)))
             if cine is None:
                 return
             self.send_home(self.soldiers[cine])
@@ -469,25 +473,22 @@ class SoldierControllerNode(Node):
         """A new run of the exercise: the breaches of the previous one are history.
 
         Without this the base would start its second mission with every breach of
-        the first one still sealed, and nobody would get in to be intercepted. The
-        emulators of the exercise listen on this topic for the same reason.
+        the first one still taken over, and the end state of that mission would be
+        read off men who are no longer standing there. The emulators of the
+        exercise listen on this topic for the same reason.
         """
         for st in self.holders():
             self.send_home(st)
         self.crossed, self.held_since, self.first_seen = [], {}, {}
-        self.sealed, self.sealed_others = [], []
-        self.publish_sealed([])
+        self.held, self.sealed_others = [], []
+        self.publish_held([])
 
     def on_sealed(self, msg: String) -> None:
-        """What somebody else reported sealed, so our own report does not drop it.
+        """Which breaches the reinforcement team has closed, when it is out there.
 
-        Both this node and the reinforcement team publish the sealed breaches, and
-        the emulator reads one list. Ours is the union of the two, which is safe
-        because a breach is only ever added: whoever publishes last, nothing that
-        was sealed stops being sealed.
+        Only to decide whom to call back: a soldier standing on a breach that is
+        already closed is the first one a hand-over takes away from his post.
         """
-        if msg.data == self.sealed_sent:
-            return                                  # our own report, come back to us
         try:
             self.sealed_others = sorted(set(json.loads(msg.data)))
         except ValueError:
@@ -532,17 +533,23 @@ class SoldierControllerNode(Node):
             self.held_since.setdefault(name, now)
         for name in [n for n in self.held_since if n not in pe_loc]:
             del self.held_since[name]               # he was called away: it is open again
-        self.publish_sealed(sealed_breaches(self.held_since, now, self.seal_s))
+        self.publish_held(sealed_breaches(self.held_since, now, self.seal_s))
 
-    def publish_sealed(self, ours: List[str]) -> None:
-        nou = [n for n in ours if n not in self.sealed]
-        self.sealed = sorted(set(self.sealed) | set(ours))
+    def publish_held(self, ours: List[str]) -> None:
+        """Report the breaches our own people have taken over, on our own topic.
+
+        Not on /perimeter/sealed: that one says the way in is shut, the emulated
+        intruders of an exercise read it, and a mission has to play out exactly as
+        it did in every measured run.
+        """
+        nou = [n for n in ours if n not in self.held]
+        self.held = sorted(set(self.held) | set(ours))
         for n in nou:
-            self.get_logger().warn(f'the {n} breach is sealed: held by the personnel')
-        data = json.dumps(sorted(set(self.sealed) | set(self.sealed_others)))
-        if data != self.sealed_sent:
-            self.sealed_sent = data
-            self.sealed_pub.publish(String(data=data))
+            self.get_logger().warn(f'the {n} breach is held by the personnel')
+        data = json.dumps(self.held)
+        if data != self.held_sent:
+            self.held_sent = data
+            self.held_pub.publish(String(data=data))
 
     def step_holding(self, s: SoldierState) -> None:
         """Walk to the breach, then stand on it facing out."""

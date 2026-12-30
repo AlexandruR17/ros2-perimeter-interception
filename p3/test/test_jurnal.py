@@ -88,18 +88,20 @@ def test_every_phase_of_a_whole_intervention_is_timed():
 def test_the_marks_are_the_absolute_times_the_phases_are_built_from():
     r = rand_interventie(interventie_completa(), 's', 1, 'I1', bresa='north')
     assert (r['t_alarma_s'], r['t_alocare_s'], r['t_blocare_s']) == ('0.0', '3.5', '11.0')
-    assert (r['t_izolare_s'], r['t_bresa_s']) == ('40.0', '45.0')
+    # The breach mark is the take-over by a soldier (25.0), not the sealing the
+    # reinforcement team reports later (45.0): the end state asks for a human on it.
+    assert (r['t_izolare_s'], r['t_bresa_s']) == ('40.0', '25.0')
 
 
-def test_the_sealing_is_read_under_the_breach_so_two_people_share_one():
+def test_the_take_over_is_read_under_the_breach_so_two_people_share_one():
     j = interventie_completa()
     j.adauga(8.0, 'emulator', ALARMA, 'I2', 'north breach')
     unu = rand_interventie(j, 's', 1, 'I1', bresa='north')
     doi = rand_interventie(j, 's', 1, 'I2', bresa='north')
-    assert unu['t_bresa_s'] == doi['t_bresa_s'] == '45.0'
+    assert unu['t_bresa_s'] == doi['t_bresa_s'] == '25.0'
 
 
-def test_an_intervention_without_a_breach_has_no_sealing_mark():
+def test_an_intervention_without_a_breach_has_no_take_over_mark():
     assert rand_interventie(interventie_completa(), 's', 1, 'I1')['t_bresa_s'] == ''
 
 

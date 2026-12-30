@@ -151,7 +151,7 @@ class MisiuneFOB3(Misiune):
         self.propunere = None             # the last proposal of a rule
         self.jur = jurnal.Jurnal()        # the states of the current mission, in order
         self.custodie = {}                # track -> latest custody state reported by radio
-        self.brese_fixate = []            # breaches reported held long enough to be sealed
+        self.brese_preluate = []          # breaches a human has taken over, by their name
         self.prima_t = {}                 # track -> mission time when it was first seen
         self.paza_misiune = True          # the objective stayed guarded through every step
         self.necunoscut = False           # a step reported an unknown state: the result is not
@@ -170,6 +170,7 @@ class MisiuneFOB3(Misiune):
                              reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)
         self.create_subscription(Custody, '/perimeter/custody', self.on_custodie, 20)
+        self.create_subscription(String, '/perimeter/breaches_held', self.on_preluate, latched)
         self.create_subscription(String, '/perimeter/sealed', self.on_sealed, latched)
         self.ack_pub = self.create_publisher(String, '/c2/ack', 10)
         self.tasking_pub = self.create_publisher(String, '/c2/tasking', 10)
@@ -229,16 +230,37 @@ class MisiuneFOB3(Misiune):
         elif stare == Custody.DETAINED:
             self.jur.adauga(self.timp_misiune(), 'predare', jurnal.IZOLARE, cine, m.escort)
 
+    def on_preluate(self, m):
+        """Breaches a GIR soldier has held long enough to count as taken over."""
+        self.adauga_brese(m, jurnal.BRESA_PRELUATA)
+
     def on_sealed(self, m):
-        """Breaches a soldier has held long enough for them to count as sealed."""
+        """Breaches the reinforcement team closed, when it is out there at all.
+
+        Closing the way in is more than taking a breach over, so it counts as
+        taken over too: a breach nobody can walk through is in human hands.
+        """
+        self.adauga_brese(m, jurnal.BRESA_FIXATA)
+
+    def adauga_brese(self, m, eveniment):
+        """Breaches reported in human hands, by either route.
+
+        The take-over is marked the first time a breach comes into human hands,
+        whoever reported it, so the mark of an intervention run means the same
+        thing as the mark of a nominal one. The team closing the way in is a
+        second, rarer mark on top of it.
+        """
         try:
-            fixate = sorted(set(json.loads(m.data)))
+            brese = sorted(set(json.loads(m.data)))
         except ValueError:
             return
-        for n in fixate:
-            if n not in self.brese_fixate:
-                self.brese_fixate.append(n)
-                self.jur.adauga(self.timp_misiune(), 'misiune', jurnal.BRESA_FIXATA, n)
+        t = self.timp_misiune()
+        for n in brese:
+            if n not in self.brese_preluate:
+                self.brese_preluate.append(n)
+                self.jur.adauga(t, 'misiune', jurnal.BRESA_PRELUATA, n)
+            if eveniment == jurnal.BRESA_FIXATA and self.jur.prima(eveniment, n) is None:
+                self.jur.adauga(t, 'misiune', jurnal.BRESA_FIXATA, n)
 
     def intrusul(self, track):
         """Which task's intruder a track belongs to, or '' when it is nobody's."""
@@ -472,7 +494,7 @@ class MisiuneFOB3(Misiune):
         self.legat, self.vazute, self.propunere = {}, set(), None
         self.prima, self.ultima, self.prima_t = {}, {}, {}
         self.jur.goleste()
-        self.custodie, self.brese_fixate = {}, []
+        self.custodie, self.brese_preluate = {}, []
         self.paza_misiune, self.necunoscut = True, False
         self.fara_estimare, self.drum = 0, {}
         self.adevar, self.t_adevar = {}, None
@@ -708,7 +730,7 @@ class MisiuneFOB3(Misiune):
         def acum():
             return final.stare_finala(ostili_liberi=self.ostili_liberi(), opriti=opriti,
                                       izolati=izolati(), brese_folosite=brese,
-                                      brese_fixate=self.brese_fixate,
+                                      brese_preluate=self.brese_preluate,
                                       paza_ok=self.paza_misiune, ugvuri=self.robots,
                                       la_patrulare=self.la_patrulare())
         if gata:
@@ -718,13 +740,13 @@ class MisiuneFOB3(Misiune):
         t = round(self.timp_misiune(), 1)
         self.get_logger().info(f'stare finala: {stare}' + (f' ({motiv})' if motiv else '')
                                + f' · izolati {final.numara(opriti, izolati())}'
-                               + f' · brese preluate {final.numara(brese, self.brese_fixate)}')
+                               + f' · brese preluate {final.numara(brese, self.brese_preluate)}')
         self.jur.adauga(t, 'misiune', jurnal.SFARSIT, 'misiune',
                         f'{stare}: {motiv}' if motiv else stare)
         self.scrie_jurnalul(sarcini)
         rand = dict(stare_finala=stare, motiv_stare=motiv or 'ok',
                     izolati=final.numara(opriti, izolati()),
-                    brese_preluate=final.numara(brese, self.brese_fixate),
+                    brese_preluate=final.numara(brese, self.brese_preluate),
                     t_securizat_s=t if stare == final.SECURIZAT else '')
         if gata:
             rez, mv = final.rezultat_final('COMPLETA', stare, 'ok', motiv)
