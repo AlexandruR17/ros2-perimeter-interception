@@ -118,6 +118,17 @@ class Jurnal:
                 return e.t_s
         return None
 
+    def ordonat(self) -> 'Jurnal':
+        """The same events, in the order they happened.
+
+        They are not recorded in that order: an alarm is known only once the task
+        is bound to its track, and a step reports its own marks when it ends. A
+        journal is read down the page, so it is sorted before it is written, ties
+        kept in the order they were recorded.
+        """
+        indici = {id(e): k for k, e in enumerate(self.evenimente)}
+        return Jurnal(sorted(self.evenimente, key=lambda e: (e.t_s, indici[id(e)])))
+
     def subiecte(self, eveniment: str) -> List[str]:
         """The subjects `eveniment` happened to, in the order they first appear."""
         vazute: List[str] = []

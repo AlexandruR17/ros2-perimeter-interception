@@ -18,6 +18,13 @@ Each soldier:
     of the intruder and waits next to him; when the operator has confirmed the
     hand-over (the track becomes NEUTRALIZED) he takes him over and escorts him
     to the detention building as above.
+  - holds a breach (P3): when the fence sensor reports a crossing
+    (FENCE_BREACH on /perimeter/fence_alert), a soldier is sent to stand inside
+    the fence in front of that breach, facing out; after seal_time seconds of
+    holding it the breach counts as sealed (/perimeter/sealed) and nobody else
+    gets in that way. Hand-overs come first: a breach is given a holder only
+    while more than handover_reserve soldiers stay free, and a holder is called
+    back if a hand-over finds nobody else.
 
 Simulated perception and the escort script use the true actor poses; the
 defense algorithms only receive the radio reports and transponder fixes.
@@ -25,6 +32,7 @@ defense algorithms only receive the radio reports and transponder fixes.
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from dataclasses import dataclass, field
@@ -34,13 +42,16 @@ import rclpy
 from geometry_msgs.msg import Pose, Vector3
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
 from perimeter_defense_msgs.msg import Alert, Custody, Track, TrackArray, Transponder
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
-from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, can_see, loop_waypoints,
-                                            nearest_index, pick_captive, pursuit_step,
-                                            reported_state)
+from perimeter_defense_sim.reinforcement import breach_outside, sealed_breaches
+from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breaches_to_hold,
+                                            can_see, can_send_holder, holder_to_recall,
+                                            loop_waypoints, nearest_index, pick_captive,
+                                            pursuit_step, reported_state)
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
@@ -57,7 +68,7 @@ class SoldierState:
     state_pub: object
     sightings: SightingLog
     mode: str = 'patrol'            # patrol, observing, dispatched, responding, on_scene, escorting,
-    #                                 handover, returning
+    #                                 handover, holding, returning
     path: List[XY] = field(default_factory=list)
     seg: int = 0
     pose: Optional[XY] = None
@@ -66,6 +77,8 @@ class SoldierState:
     mode_since: float = 0.0
     request_time: float = 0.0       # latest personnel request followed (responding)
     post: Optional[XY] = None       # fixed post: he waits here instead of patrolling
+    breach: str = ''                # the breach he was sent to hold
+    breach_post: Optional[XY] = None  # where he stands to hold it
 
 
 class SoldierControllerNode(Node):
@@ -92,6 +105,9 @@ class SoldierControllerNode(Node):
         self.declare_parameter('on_scene_distance', 2.0)    # m from the intruder: ON_SCENE
         self.declare_parameter('request_timeout', 30.0)     # s without a new request: go back
         self.declare_parameter('post_tolerance', 0.3)       # m, how exactly he keeps his post
+        self.declare_parameter('breach_standoff', 1.5)      # m inside the fence, facing out
+        self.declare_parameter('seal_time', 20.0)           # s of holding before it is sealed
+        self.declare_parameter('handover_reserve', 2)       # soldiers kept free for hand-overs
 
         g = lambda n: self.get_parameter(n).value   # noqa: E731
         self.layout = load_layout(g('zones_file') or None)
@@ -109,6 +125,9 @@ class SoldierControllerNode(Node):
         self.on_scene_d = float(g('on_scene_distance'))
         self.request_timeout = float(g('request_timeout'))
         self.post_tol = float(g('post_tolerance'))
+        self.breach_standoff = float(g('breach_standoff'))
+        self.seal_s = float(g('seal_time'))
+        self.reserve = int(g('handover_reserve'))
         self.neutralized: set = set()
         obs = ObserverParams(self.observe_range, float(g('observe_time')), float(g('report_period')))
 
@@ -149,8 +168,19 @@ class SoldierControllerNode(Node):
         self.spot_pub = self.create_publisher(Alert, '/perimeter/spot_reports', 10)
         self.tx_pub = self.create_publisher(Transponder, '/perimeter/transponders', 20)
         self.custody_pub = self.create_publisher(Custody, '/perimeter/custody', 10)
+        self.crossed: List[str] = []                # breaches reported crossed, in order
+        self.held_since: Dict[str, float] = {}      # breach -> since when a soldier stands on it
+        self.sealed: List[str] = []                 # breaches of ours that count as sealed
+        self.sealed_others: List[str] = []          # what the reinforcement team reported
+        self.sealed_sent = ''                       # the last payload we published ourselves
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                             reliability=ReliabilityPolicy.RELIABLE)
+        self.sealed_pub = self.create_publisher(String, '/perimeter/sealed', latched)
+        self.create_subscription(String, '/perimeter/sealed', self.on_sealed, latched)
         self.create_subscription(TrackArray, '/threats/tracks', self.on_tracks, 10)
         self.create_subscription(Alert, '/fleet/alerts', self.on_fleet_alert, 10)
+        self.create_subscription(Alert, '/perimeter/fence_alert', self.on_fence_alert, 10)
+        self.create_subscription(String, '/saii4/rulare', self.on_rulare, 10)
         self.create_timer(0.1, self.tick)
         self.create_timer(self.tx_period, self.send_transponders)
         self.create_timer(1.0, self.repeat_custody)
@@ -181,7 +211,18 @@ class SoldierControllerNode(Node):
             return
         free = self.free_soldiers()
         if not free:
-            return
+            # Nobody free at all: a soldier comes off a breach. Interception is worth
+            # nothing without somebody to take the person over, and a breach left open
+            # for a minute can be taken again; a person nobody takes over walks away.
+            h = self.holders()
+            cine = holder_to_recall([x.name for x in h], {x.name: x.breach for x in h},
+                                    self.sealed)
+            if cine is None:
+                return
+            self.send_home(self.soldiers[cine])
+            free = self.free_soldiers()
+            if not free:
+                return
         qrf = [f for f in free if f.name in self.qrf]
         s = min(qrf or free, key=lambda f: math.dist(f.pose, pos))
         path = self.planner.plan(s.pose, pos)
@@ -244,6 +285,7 @@ class SoldierControllerNode(Node):
             self.observe(s, now)
             self.step(s, now)
             s.state_pub.publish(String(data=reported_state(s.mode, s.post is not None)))
+        self.man_breaches(now)
         self.flush_radio(now)
 
     def observe(self, s: SoldierState, now: float) -> None:
@@ -277,6 +319,9 @@ class SoldierControllerNode(Node):
     def step(self, s: SoldierState, now: float) -> None:
         if s.mode == 'observing':
             self.send(s, (0.0, 0.0))
+            return
+        if s.mode == 'holding':
+            self.step_holding(s)
             return
         if s.mode == 'patrol' and s.post:
             self.hold_post(s)
@@ -378,6 +423,117 @@ class SoldierControllerNode(Node):
             self.send(s, ((p[0] - s.pose[0]) / d * speed, (p[1] - s.pose[1]) / d * speed))
         else:
             self.send(s, (0.0, 0.0))
+
+    # -- holding a breach -----------------------------------------------------
+    def on_fence_alert(self, msg: Alert) -> None:
+        """The fence sensor says which breach was crossed: it needs a human on it."""
+        if msg.type != Alert.TYPE_FENCE_BREACH:
+            return
+        name = msg.source.split('/')[-1]
+        if name and name not in self.crossed:
+            self.crossed.append(name)
+
+    def on_rulare(self, msg: String) -> None:
+        """A new run of the exercise: the breaches of the previous one are history.
+
+        Without this the base would start its second mission with every breach of
+        the first one still sealed, and nobody would get in to be intercepted. The
+        emulators of the exercise listen on this topic for the same reason.
+        """
+        for st in self.holders():
+            self.send_home(st)
+        self.crossed, self.held_since = [], {}
+        self.sealed, self.sealed_others = [], []
+        self.publish_sealed([])
+
+    def on_sealed(self, msg: String) -> None:
+        """What somebody else reported sealed, so our own report does not drop it.
+
+        Both this node and the reinforcement team publish the sealed breaches, and
+        the emulator reads one list. Ours is the union of the two, which is safe
+        because a breach is only ever added: whoever publishes last, nothing that
+        was sealed stops being sealed.
+        """
+        if msg.data == self.sealed_sent:
+            return                                  # our own report, come back to us
+        try:
+            self.sealed_others = sorted(set(json.loads(msg.data)))
+        except ValueError:
+            pass
+
+    def breach_point(self, name: str) -> Optional[XY]:
+        """Where a soldier stands to hold a breach: inside the fence, facing out."""
+        br = self.layout.breach_by_name(name)
+        if br is None:
+            return None
+        return breach_outside(br.side, br.start, br.end, self.layout.fence_min,
+                              self.layout.fence_max, -self.breach_standoff)
+
+    def holders(self) -> List[SoldierState]:
+        """The soldiers sent to a breach, oldest order first."""
+        return sorted((s for s in self.soldiers.values() if s.mode == 'holding'),
+                      key=lambda s: s.mode_since)
+
+    def man_breaches(self, now: float) -> None:
+        """Send somebody to each open breach, and report the ones held long enough."""
+        tinute = [s.breach for s in self.holders()]
+        for name in breaches_to_hold(self.crossed, tinute):
+            free = self.free_soldiers()
+            if not can_send_holder(len(free), self.reserve):
+                break
+            point = self.breach_point(name)
+            if point is None:
+                self.crossed = [b for b in self.crossed if b != name]   # no such breach
+                continue
+            s = min(free, key=lambda f: math.dist(f.pose, point))
+            path = self.planner.plan(s.pose, point)
+            if path is None:
+                continue
+            s.breach, s.breach_post = name, point
+            self.set_mode(s, 'holding', path)
+            self.get_logger().warn(f'{s.callsign}: holding the {name} breach')
+        # The clock of a breach starts when its soldier is actually standing on it,
+        # not when he set off: twenty seconds of walking seal nothing.
+        pe_loc = {s.breach for s in self.holders()
+                  if s.breach_post and s.pose and math.dist(s.pose, s.breach_post) <= self.post_tol}
+        for name in sorted(pe_loc):
+            self.held_since.setdefault(name, now)
+        for name in [n for n in self.held_since if n not in pe_loc]:
+            del self.held_since[name]               # he was called away: it is open again
+        self.publish_sealed(sealed_breaches(self.held_since, now, self.seal_s))
+
+    def publish_sealed(self, ours: List[str]) -> None:
+        nou = [n for n in ours if n not in self.sealed]
+        self.sealed = sorted(set(self.sealed) | set(ours))
+        for n in nou:
+            self.get_logger().warn(f'the {n} breach is sealed: held by the personnel')
+        data = json.dumps(sorted(set(self.sealed) | set(self.sealed_others)))
+        if data != self.sealed_sent:
+            self.sealed_sent = data
+            self.sealed_pub.publish(String(data=data))
+
+    def step_holding(self, s: SoldierState) -> None:
+        """Walk to the breach, then stand on it facing out."""
+        if s.breach_post is None:
+            self.send_home(s)
+            return
+        if math.dist(s.pose, s.breach_post) <= self.post_tol:
+            self.send(s, (0.0, 0.0))
+            return
+        v, s.seg, done = pursuit_step(s.pose, s.path, s.seg, self.lookahead, self.walk)
+        if done and math.dist(s.pose, s.breach_post) > self.post_tol:
+            d = math.dist(s.pose, s.breach_post)
+            v = ((s.breach_post[0] - s.pose[0]) / d * self.walk,
+                 (s.breach_post[1] - s.pose[1]) / d * self.walk)
+        self.send(s, v)
+
+    def send_home(self, s: SoldierState) -> None:
+        """Off the breach and back where he came from."""
+        if s.breach:
+            self.get_logger().warn(f'{s.callsign}: off the {s.breach} breach')
+        s.breach, s.breach_post = '', None
+        back = s.post or s.patrol[nearest_index(s.patrol, s.pose)]
+        self.set_mode(s, 'returning', self.planner.plan(s.pose, back) or [s.pose, back])
 
     def hold_post(self, s: SoldierState) -> None:
         """Stand still at the post; only step back onto it if he drifted off."""

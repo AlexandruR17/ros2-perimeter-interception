@@ -4,8 +4,10 @@ import math
 import os
 
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
-from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, can_see, loop_waypoints,
-                                            pick_captive, pursuit_step, reported_state)
+from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breaches_to_hold,
+                                            can_see, can_send_holder, holder_to_recall,
+                                            loop_waypoints, pick_captive, pursuit_step,
+                                            reported_state)
 from perimeter_defense_world.geometry import load_layout
 
 ZONES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -99,3 +101,50 @@ def test_a_soldier_at_his_post_does_not_report_himself_on_patrol():
     # Once he is sent, the post makes no difference: the state is the work he does.
     assert reported_state('escorting', True) == 'escorting'
     assert reported_state('returning', True) == 'returning'
+
+
+# -- holding a breach --------------------------------------------------------
+def test_a_breach_that_was_crossed_and_is_not_held_needs_a_soldier():
+    assert breaches_to_hold(['north', 'west'], ['north']) == ['west']
+
+
+def test_breaches_are_offered_in_the_order_they_were_crossed():
+    assert breaches_to_hold(['west', 'north'], []) == ['west', 'north']
+
+
+def test_a_breach_crossed_twice_is_offered_once():
+    assert breaches_to_hold(['north', 'north'], []) == ['north']
+
+
+def test_a_breach_nobody_crossed_needs_nobody():
+    assert breaches_to_hold([], ['north']) == []
+
+
+def test_a_soldier_is_spared_for_a_breach_only_above_the_handover_reserve():
+    assert can_send_holder(free=3, rezerva=2) is True
+    assert can_send_holder(free=2, rezerva=2) is False
+    assert can_send_holder(free=0, rezerva=2) is False
+
+
+def test_with_no_reserve_asked_for_the_last_free_soldier_may_hold_a_breach():
+    assert can_send_holder(free=1, rezerva=0) is True
+    assert can_send_holder(free=0, rezerva=0) is False
+
+
+def test_a_negative_reserve_is_read_as_none():
+    assert can_send_holder(free=1, rezerva=-3) is True
+
+
+def test_the_holder_of_a_sealed_breach_is_the_first_called_back():
+    holders = ['sld1', 'sld2', 'sld3']
+    breach_of = {'sld1': 'north', 'sld2': 'west', 'sld3': 'east'}
+    assert holder_to_recall(holders, breach_of, ['west']) == 'sld2'
+
+
+def test_with_nothing_sealed_yet_the_last_one_sent_is_called_back():
+    holders = ['sld1', 'sld2']
+    assert holder_to_recall(holders, {'sld1': 'north', 'sld2': 'west'}, []) == 'sld2'
+
+
+def test_with_nobody_holding_a_breach_there_is_nobody_to_call_back():
+    assert holder_to_recall([], {}, ['north']) is None

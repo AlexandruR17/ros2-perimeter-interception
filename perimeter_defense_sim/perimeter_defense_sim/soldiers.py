@@ -94,3 +94,52 @@ def reported_state(mode: str, at_post: bool) -> str:
     at_post instead, the same word the operator reads on the status board.
     """
     return 'at_post' if at_post and mode == 'patrol' else mode
+
+
+# -- holding a breach --------------------------------------------------------
+#
+# A person taken over by a soldier is no longer a threat, but the hole he came
+# through is still a hole. A soldier is sent to stand inside the fence in front
+# of the breach, facing out; after seal_s seconds of holding it, the breach
+# counts as sealed and nobody else gets in that way. That is the second half of
+# the end state of a mission: the intruder isolated and the breach taken over by
+# a human.
+#
+# The hand-over comes first, though. Interception without a soldier to take the
+# person over is worth nothing, so a number of soldiers is kept free for that:
+# a breach is only given a holder while more than `rezerva` soldiers stay free,
+# and when a hand-over finds nobody free at all, a holder is called back.
+
+def breaches_to_hold(crossed: Sequence[str], held: Sequence[str]) -> List[str]:
+    """Breaches that were crossed and nobody is standing on, in the order crossed.
+
+    A sealed breach keeps its holder: he is the reason it is sealed, and walking
+    away from it would open it again.
+    """
+    out: List[str] = []
+    for b in crossed:
+        if b not in held and b not in out:
+            out.append(b)
+    return out
+
+
+def can_send_holder(free: int, rezerva: int) -> bool:
+    """Whether a soldier can be spared for a breach, keeping `rezerva` for hand-overs."""
+    return free > max(0, rezerva)
+
+
+def holder_to_recall(holders: Sequence[str], breach_of: Dict[str, str],
+                     sealed: Sequence[str]) -> Optional[str]:
+    """Which holder is pulled off a breach when a hand-over has nobody else.
+
+    One standing on a breach that already counts as sealed goes first: that hole
+    is plugged and stays plugged for as long as the mission needs it, while the
+    person waiting in the open is not in anybody's hands yet. Failing that, the
+    last one sent goes, because his breach is the one least far along.
+    """
+    if not holders:
+        return None
+    for h in holders:
+        if breach_of.get(h, '') in sealed:
+            return h
+    return holders[-1]

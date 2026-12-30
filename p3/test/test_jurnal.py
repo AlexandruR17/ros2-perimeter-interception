@@ -185,3 +185,26 @@ def test_the_rows_are_written_in_the_order_they_were_given(tmp_path):
     assert [r['a'] for r in csv.DictReader(io.open(cale, encoding='utf-8', newline=''))] == ['1',
                                                                                              '2',
                                                                                              '3']
+
+
+def test_the_journal_is_sorted_by_time_before_it_is_written():
+    j = Jurnal()
+    j.adauga(21.0, 'predare', PREDARE, 'I1')
+    j.adauga(0.0, 'emulator', ALARMA, 'I1')
+    j.adauga(11.0, 'interceptare', BLOCARE, 'I1')
+    assert [e.eveniment for e in j.ordonat().evenimente] == [ALARMA, BLOCARE, PREDARE]
+
+
+def test_two_events_at_the_same_moment_keep_the_order_they_were_recorded():
+    j = Jurnal()
+    j.adauga(5.0, 'misiune', DECIZIE, 'I1')
+    j.adauga(5.0, 'misiune', ALOCARE, 'I1')
+    assert [e.eveniment for e in j.ordonat().evenimente] == [DECIZIE, ALOCARE]
+
+
+def test_sorting_does_not_disturb_the_journal_it_was_asked_of():
+    j = Jurnal()
+    j.adauga(9.0, 'misiune', PREDARE, 'I1')
+    j.adauga(1.0, 'misiune', ALARMA, 'I1')
+    j.ordonat()
+    assert [e.eveniment for e in j.evenimente] == [PREDARE, ALARMA]
