@@ -52,18 +52,22 @@ SFARSIT = 'SFARSIT'                 # the end state of the mission was settled
 COLOANE_JURNAL = ('serie', 'misiune', 't_s', 'sursa', 'eveniment', 'subiect', 'detaliu')
 
 # The marks interventii.csv reads out of the journal, and the column each one lands in.
-MARCI = ((ALARMA, 't_alarma_s'), (DETECTIE, 't_detectie_s'), (DECIZIE, 't_decizie_s'),
+MARCI = ((ALARMA, 't_alarma_s'), (DETECTIE, 't_detectie_s'),
          (ALOCARE, 't_alocare_s'), (BLOCARE, 't_blocare_s'),
          (CERERE, 't_cerere_s'), (SOSIRE, 't_sosire_s'), (PREDARE, 't_predare_s'),
          (IZOLARE, 't_izolare_s'), (BRESA_FIXATA, 't_bresa_s'))
 
 # Each phase: its column, and the two marks it is the distance between.
-FAZE = (('reactie_s', ALARMA, DETECTIE),        # how fast he was given an identity
-        ('decizie_s', DETECTIE, DECIZIE),       # how fast the mission chose
-        ('interceptare_s', DECIZIE, BLOCARE),   # how fast the UGV got in front of him
-        ('predare_s', BLOCARE, PREDARE),        # how fast the personnel took him over
-        ('izolare_s', PREDARE, IZOLARE),        # how fast he was locked up
-        ('total_s', ALARMA, IZOLARE))           # the whole intervention
+# The phases, and what each one is really measuring. `asteptare_s` is the one the
+# order of the incidents decides: a person the mission leaves for later walks on
+# through the base while the first one is being dealt with, and that waiting is not
+# the rule thinking, it is him getting closer to the depot.
+FAZE = (('reactie_s', ALARMA, DETECTIE),         # how fast he was given an identity
+        ('asteptare_s', DETECTIE, ALOCARE),      # how long he walked on before his turn came
+        ('interceptare_s', ALOCARE, BLOCARE),    # how fast the UGV got in front of him
+        ('predare_s', BLOCARE, PREDARE),         # how fast the personnel took him over
+        ('izolare_s', PREDARE, IZOLARE),         # how fast he was locked up
+        ('total_s', ALARMA, IZOLARE))            # the whole intervention
 
 COLOANE_INTERVENTII = (('serie', 'misiune', 'intrus', 'track', 'robot', 'bresa', 'rezultat')
                        + tuple(c for _, c in MARCI) + tuple(c for c, _, _ in FAZE))

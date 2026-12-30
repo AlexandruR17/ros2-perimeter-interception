@@ -80,13 +80,14 @@ def test_emptying_the_journal_leaves_nothing_behind():
 def test_every_phase_of_a_whole_intervention_is_timed():
     r = rand_interventie(interventie_completa(), '20261230_120000', 1, 'I1',
                          track='T1', robot='lup2', bresa='north', rezultat='OK')
-    assert (r['reactie_s'], r['decizie_s'], r['interceptare_s']) == ('2.0', '1.0', '8.0')
+    assert (r['reactie_s'], r['asteptare_s'], r['interceptare_s']) == ('2.0', '1.5', '7.5')
     assert (r['predare_s'], r['izolare_s'], r['total_s']) == ('10.0', '19.0', '40.0')
+    assert (r['t_predare_s'], r['t_izolare_s']) == ('21.0', '40.0')
 
 
 def test_the_marks_are_the_absolute_times_the_phases_are_built_from():
     r = rand_interventie(interventie_completa(), 's', 1, 'I1', bresa='north')
-    assert (r['t_alarma_s'], r['t_blocare_s'], r['t_predare_s']) == ('0.0', '11.0', '21.0')
+    assert (r['t_alarma_s'], r['t_alocare_s'], r['t_blocare_s']) == ('0.0', '3.5', '11.0')
     assert (r['t_izolare_s'], r['t_bresa_s']) == ('40.0', '45.0')
 
 
@@ -228,3 +229,15 @@ def test_an_intervention_is_named_after_the_last_mark_it_reached():
 def test_somebody_who_was_never_seen_reads_as_not_detected():
     from jurnal import rezultat_interventie
     assert rezultat_interventie(Jurnal(), 'I3') == 'NEDETECTAT'
+
+
+def test_the_wait_of_the_second_incident_is_the_time_he_walked_on_free():
+    """What the order of the incidents decides, and the reason it is not called
+    a decision time: nothing is thinking during those seconds, he is walking."""
+    j = Jurnal()
+    j.adauga(2.0, 'emulator', ALARMA, 'I2')
+    j.adauga(3.9, 'misiune', DETECTIE, 'I2')
+    j.adauga(24.0, 'misiune', ALOCARE, 'I2', 'lup3')      # his turn came only now
+    j.adauga(31.5, 'interceptare', BLOCARE, 'I2')
+    r = rand_interventie(j, 's', 1, 'I2')
+    assert (r['reactie_s'], r['asteptare_s'], r['interceptare_s']) == ('1.9', '20.1', '7.5')
