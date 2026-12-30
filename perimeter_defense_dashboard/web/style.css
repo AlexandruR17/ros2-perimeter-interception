@@ -243,3 +243,32 @@ body.night .leaflet-marker-pane, body.night .entity .sym, body.night .selection 
 .mode .label { font-size: 12px; color: var(--dim); letter-spacing: 0.12em; margin-right: 4px; }
 .mode button.on { border-color: var(--friend); color: var(--friend); }
 .map-label.intercept { font-family: var(--mono); font-size: 11px; color: #9ff3ff; }
+
+/* ---------- MISSION: the incidents of the current mission and their phases ----------
+   The phase bars of one mission share a scale, so the waiting an order costs is
+   read by looking, not by comparing numbers. */
+.mission { padding: 6px 10px 8px; }
+.mission .empty { color: var(--dim); padding: 4px 0; }
+.m-head { color: var(--strong); }
+.m-sub { color: var(--dim); font-size: 12px; }
+.m-sub b { color: var(--text); font-weight: 500; }
+.m-why { color: var(--text); font-size: 12px; margin-top: 3px; }
+.m-int { margin-top: 7px; border-top: 1px solid var(--line); padding-top: 5px; }
+.m-line { margin-bottom: 6px; }
+.m-line:last-of-type { margin-bottom: 2px; }
+.m-row { display: grid; grid-template-columns: 26px 30px 1fr; align-items: baseline; gap: 5px; }
+.m-id { color: var(--strong); font-family: var(--mono); font-size: 12px; }
+.m-int .cur .m-id::after { content: '\00a0<'; color: var(--unknown); }
+.m-tr { color: var(--dim); font-family: var(--mono); font-size: 11px; }
+.m-st { font-size: 12px; color: var(--text); text-align: right; }
+.m-bar { display: flex; height: 7px; background: var(--panel-2); border: 1px solid var(--line); }
+.m-bar > span { height: 100%; }
+/* One colour per phase, used both by the bars and by the legend's chips. */
+.f-react { background: var(--dim); }
+.f-wait { background: var(--unknown); }
+.f-int { background: var(--friend); }
+.f-hand { background: var(--neutral); }
+.f-iso { background: var(--info); }
+.m-legend { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; color: var(--dim); font-size: 11px; }
+.m-legend i { width: 8px; height: 8px; display: inline-block; margin-right: 3px; }
+.badge.ok { border-color: var(--ok); color: var(--ok); }

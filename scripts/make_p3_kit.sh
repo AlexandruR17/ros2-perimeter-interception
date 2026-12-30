@@ -14,7 +14,7 @@
 # The course example's own nodes (emulator_posturi.py) are removed: this project has its own.
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-NODURI=(misiune.py pas.py pas_predare.py emulator.py decizie.py jurnal.py final.py)
+NODURI=(misiune.py pas.py pas_predare.py emulator.py decizie.py jurnal.py final.py tablou.py)
 
 if [ "${1:-}" = "--update" ]; then
     DEST=${2:-$HOME/p3_rizea_marian_alexandru}

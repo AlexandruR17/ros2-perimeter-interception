@@ -72,6 +72,7 @@ from saii4 import Misiune, Rezultat, StareNecunoscuta, ruleaza
 import decizie
 import final
 import jurnal
+import tablou
 from decizie import Amenintare, Ugv
 from pas import Pas, callsign
 from pas_predare import PasPredare
@@ -152,6 +153,9 @@ class MisiuneFOB3(Misiune):
         self.jur = jurnal.Jurnal()        # the states of the current mission, in order
         self.custodie = {}                # track -> latest custody state reported by radio
         self.brese_preluate = []          # breaches a human has taken over, by their name
+        self.ordinea = []                 # the incidents in the order the rule chose them
+        self.curent = ''                  # the incident being served right now
+        self.final_tablou = None          # the end state, once the mission has settled
         self.prima_t = {}                 # track -> mission time when it was first seen
         self.paza_misiune = True          # the objective stayed guarded through every step
         self.necunoscut = False           # a step reported an unknown state: the result is not
@@ -172,6 +176,10 @@ class MisiuneFOB3(Misiune):
         self.create_subscription(Custody, '/perimeter/custody', self.on_custodie, 20)
         self.create_subscription(String, '/perimeter/breaches_held', self.on_preluate, latched)
         self.create_subscription(String, '/perimeter/sealed', self.on_sealed, latched)
+        # The mission picture for the command centre: what the dashboard cannot read
+        # from the defense topics alone - whose turn it is, why, and how it ended.
+        self.tablou_pub = self.create_publisher(String, '/mission/state', latched)
+        self.create_timer(0.5, self.publica_tabloul)
         self.ack_pub = self.create_publisher(String, '/c2/ack', 10)
         self.tasking_pub = self.create_publisher(String, '/c2/tasking', 10)
         self.neutralize_pub = self.create_publisher(UInt32, '/threats/neutralize', 10)
@@ -495,6 +503,7 @@ class MisiuneFOB3(Misiune):
         self.prima, self.ultima, self.prima_t = {}, {}, {}
         self.jur.goleste()
         self.custodie, self.brese_preluate = {}, []
+        self.ordinea, self.curent, self.final_tablou = [], '', None
         self.paza_misiune, self.necunoscut = True, False
         self.fara_estimare, self.drum = 0, {}
         self.adevar, self.t_adevar = {}, None
@@ -562,6 +571,9 @@ class MisiuneFOB3(Misiune):
 
     def executa_sarcina(self, s):
         """One incident: intercept, then hand over to the personnel."""
+        self.curent = str(s.get('id', ''))
+        if self.curent not in self.ordinea:
+            self.ordinea.append(self.curent)
         if not self.legat.get(s['id']):
             self.leaga_trackuri([s])
         s['track'] = self.legat.get(s['id'], 0)
@@ -748,6 +760,11 @@ class MisiuneFOB3(Misiune):
                     izolati=final.numara(opriti, izolati()),
                     brese_preluate=final.numara(brese, self.brese_preluate),
                     t_securizat_s=t if stare == final.SECURIZAT else '')
+        # The same figures for the command centre, so the panel settles with the row.
+        self.curent = ''
+        self.final_tablou = dict(stare=stare, motiv=motiv, izolati=rand['izolati'],
+                                 brese_preluate=rand['brese_preluate'],
+                                 t_securizat_s=rand['t_securizat_s'])
         if gata:
             rez, mv = final.rezultat_final('COMPLETA', stare, 'ok', motiv)
             if rez != 'COMPLETA':
@@ -757,6 +774,26 @@ class MisiuneFOB3(Misiune):
                                        f'securizata: misiunea este {rez} ({mv})')
             rand.update(rezultat=rez, motiv=mv)
         return rand
+
+    def publica_tabloul(self):
+        """The mission picture, twice a second, for the command centre.
+
+        Latched, so a browser opened in the middle of a series is given the
+        picture at once instead of an empty panel. A mistake here must never
+        stop a mission, so it is reported and the mission carries on.
+        """
+        try:
+            sc = getattr(self, 'scenariu_curent', None) or {}
+            t = tablou.tablou(
+                self.jur, serie=getattr(self, 'serie', ''), misiune=self.misiune,
+                din=int(self.g('misiuni')), scenariu=self.scenariu,
+                nume_scenariu=str(sc.get('nume', '')), decizie=self.decizie,
+                t_s=self.timp_misiune(), sarcini=sc.get('sarcini', ()),
+                track_de=self.legat, ordine=self.ordinea, curent=self.curent,
+                brese_preluate=self.brese_preluate, stare_finala=self.final_tablou)
+            self.tablou_pub.publish(String(data=json.dumps(t, ensure_ascii=False)))
+        except Exception as e:                  # the mission comes before its panel
+            self.get_logger().error(f'tabloul misiunii: {e}')
 
     def scrie_jurnalul(self, sarcini):
         """The journal of the mission, and one row per intervention, next to the results."""

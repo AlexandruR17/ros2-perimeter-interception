@@ -34,8 +34,6 @@ The contract of the step, as code:
 Run on its own (./2_pas.sh with PAS=noduri/pas_predare.py) it takes the first
 track a UGV is in contact with.
 """
-import math
-
 from std_msgs.msg import String
 
 from perimeter_defense_msgs.msg import Alert, Custody, RoleAssignment, Track, TrackArray, Transponder

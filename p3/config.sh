@@ -50,13 +50,17 @@ export GZ_IP=127.0.0.1                # transportul Gazebo pe loopback (ca în l
 # Fereastra Gazebo: HEADLESS=false ./1_mediu.sh   (implicit fără; totul se vede în RViz)
 # Echipa de intervenție din afara bazei (sirenă, dubă, militari, doi roboți de cercetare):
 # INTERVENTIE=true ./1_mediu.sh. Implicit stinsă, ca rulările măsurate să rămână cele măsurate.
+# Centrul de comandă (tabloul misiunii, harta, alertele, în browser pe
+# http://localhost:2525): PANOU=true ./1_mediu.sh. Implicit stins, pentru că nu e nevoie de el ca să
+# ruleze misiunile, cere încă două noduri și rosbridge (ros-jazzy-rosbridge-server), iar pe o mașină
+# încărcată orice consumator în plus se vede în timpii din rezultate.
 # Fereastra RViz: RVIZ=false ./1_mediu.sh o stinge. Implicit pornită, fiindcă acolo se vede tot, și
 # toate rulările din rezultate/ sunt făcute cu ea pornită, pe valorile implicite. Comutatorul există
 # pentru o mașină care nu face față: pe WSL, fără accelerare grafică, RViz randează meshurile pe
 # procesor și poate lua cinci-șase nuclee.
 LANSARE="ros2 launch perimeter_defense_bringup m2_track.launch.py robots:=lup2,lup3 perception:=emulated \
-qrf:=true handover_confirm:=operator emulated_intruders:=I1,I2,I3 dashboard:=false quality:=low \
-reinforcement:=\${INTERVENTIE:-false} \
+qrf:=true handover_confirm:=operator emulated_intruders:=I1,I2,I3 quality:=low \
+dashboard:=\${PANOU:-false} reinforcement:=\${INTERVENTIE:-false} \
 headless:=\${HEADLESS:-true} rviz:=\${RVIZ:-true} \
 discovery_server:=$SERVER_DESCOPERIRE discovery_port:=$PORT_DESCOPERIRE"
 

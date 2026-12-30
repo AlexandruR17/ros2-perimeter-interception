@@ -28,6 +28,24 @@ const SIDC = {
   FRIEND: '10032700001100000000',
 };
 const ACTIVE = new Set(['ALERT', 'TRACKED', 'LOST']);
+/* Phases of one intervention, in the order they happen (/mission/state). */
+const FAZE = [['reactie_s', 'reacție', 'f-react'], ['asteptare_s', 'așteptare', 'f-wait'],
+              ['interceptare_s', 'interceptare', 'f-int'], ['predare_s', 'predare', 'f-hand'],
+              ['izolare_s', 'izolare', 'f-iso']];
+const DECIZII = {referinta: 'REFERINȚĂ (FIFO)', inteligent: 'INTELIGENTĂ'};
+/* Why the base is not secured yet, in the operator's language. The reasons come from
+   the mission in English, like the rest of the code; the panel is read in Romanian. */
+const MOTIVE = [
+  ['hostile loose in the perimeter: ', 'ostili liberi în perimetru: '],
+  ['stopped but not in the detention building: ', 'opriți, dar nu în clădirea de detenție: '],
+  ['breach not taken over by the personnel: ', 'breșă nepreluată de un om: '],
+  ['not back on patrol: ', 'nu s-au întors în patrulare: '],
+  ['the objective was left unguarded', 'obiectivul a rămas nepăzit'],
+];
+function motivRo(text) {
+  for (const [en, ro] of MOTIVE) if (text.startsWith(en)) return ro + text.slice(en.length);
+  return text;
+}
 const CLOSED = new Set(['DETAINED', 'NO CONTACT']);
 const LAYERS = [
   ['aerial', 'Imagine aeriană', true], ['grid', 'Grilă MGRS 10 m', true],
@@ -43,7 +61,7 @@ const app = {
   selected: null, filter: 'ALL', search: '',
   seen: new Set(), alerts: [], acks: new Map(), audit: [], umpireSeen: new Set(),
   layers: {}, groups: {}, markers: new Map(), truth: [],
-  operator: '',
+  operator: '', mission: null,
 };
 
 /* ---------- small helpers ---------- */
@@ -572,6 +590,65 @@ function goLive() {
 }
 
 /* ---------- state updates ---------- */
+/* ---------- MISSION: which incident is being served, why, and how it ended ----------
+   Everything here comes from /mission/state, which the mission node builds from the
+   same journal its results file is written from. */
+function phaseBar(r, scale) {
+  const segs = FAZE.map(([k, name, cls]) => {
+    const v = parseFloat(r[k]);
+    if (!(v > 0) || !(scale > 0)) return '';
+    return `<span class="${cls}" style="width:${(v / scale * 100).toFixed(1)}%"` +
+           ` title="${name} ${v.toFixed(1)} s"></span>`;
+  }).join('');
+  return `<div class="m-bar">${segs}</div>`;
+}
+function phaseSum(r) {
+  return FAZE.reduce((t, [k]) => t + (parseFloat(r[k]) > 0 ? parseFloat(r[k]) : 0), 0);
+}
+function onMission(msg) {
+  try { app.mission = JSON.parse(msg.data); } catch (e) { return; }
+  renderMission();
+}
+function renderMission() {
+  const m = app.mission, box = $('mission'), badge = $('mission-state');
+  if (!m || !m.misiune) {
+    box.innerHTML = '<div class="empty">Nicio misiune în desfășurare</div>';
+    badge.textContent = '-'; badge.className = 'badge';
+    return;
+  }
+  const st = m.stare_finala;
+  badge.textContent = st ? st.stare : 'ÎN CURS';
+  badge.className = 'badge' + (st ? (st.stare === 'SECURIZAT' ? ' ok' : ' hot') : '');
+  const inter = m.interventii || [];
+  const scale = Math.max(...inter.map(phaseSum), 0.001);
+  const rand = (r) => {
+    const cur = m.curent && m.curent === r.intrus ? ' cur' : '';
+    return `<div class="m-line${cur}"><div class="m-row">` +
+      `<span class="m-id">${esc(r.intrus)}</span>` +
+      `<span class="m-tr">${esc(r.track || '--')}</span>` +
+      `<span class="m-st">${esc((r.stadiu || {}).text || '')}</span>` +
+      `</div>${phaseBar(r, scale)}` +
+      `<div class="m-sub mono">${esc(r.robot || '--')} · ${esc(r.bresa || '--')}` +
+      `${phaseSum(r) > 0 ? ' · ' + phaseSum(r).toFixed(1) + ' s' : ''}</div></div>`;
+  };
+  const sfarsit = st
+    ? `<div class="m-why">izolați <b>${esc(st.izolati)}</b> · breșe preluate ` +
+      `<b>${esc(st.brese_preluate)}</b>${st.t_securizat_s !== '' && st.t_securizat_s != null
+        ? ' · securizată la T+' + mmss(st.t_securizat_s) : ''}` +
+      `${st.motiv ? '<div class="m-sub">' + esc(motivRo(st.motiv)) + '</div>' : ''}</div>`
+    : '';
+  box.innerHTML =
+    `<div class="m-head mono">MISIUNEA ${m.misiune}/${m.din || '?'} · T+ ${mmss(m.t_s)}</div>` +
+    `<div class="m-sub">${esc(m.nume_scenariu || m.scenariu || '')}</div>` +
+    `<div class="m-sub">regula <b>${esc(DECIZII[m.decizie] || m.decizie || '-')}</b>` +
+    ` · ordinea <b>${esc((m.ordine || []).join(' > ') || '-')}</b></div>` +
+    `<div class="m-sub">breșe preluate: <b>` +
+    `${esc((m.brese_preluate || []).join(', ') || '-')}</b></div>` +
+    sfarsit +
+    (inter.length ? `<div class="m-int">${inter.map(rand).join('')}` +
+      `<div class="m-legend">${FAZE.map(([, name, cls]) =>
+        `<span><i class="${cls}"></i>${name}</span>`).join('')}</div></div>` : '');
+}
 function onState(msg) {
   let s;
   try { s = JSON.parse(msg.data); } catch (e) { return; }
@@ -608,6 +685,8 @@ function connect() {
     const state = new ROSLIB.Topic({ros: app.ros, name: '/c2/state', messageType: 'std_msgs/String',
                                     throttle_rate: 200, queue_length: 1});
     state.subscribe(onState);
+    new ROSLIB.Topic({ros: app.ros, name: '/mission/state', messageType: 'std_msgs/String',
+                      throttle_rate: 400, queue_length: 1}).subscribe(onMission);
     new ROSLIB.Topic({ros: app.ros, name: '/sim/exercise/events', messageType: 'std_msgs/String'})
       .subscribe(onExerciseEvent);
     app.logTopic = new ROSLIB.Topic({ros: app.ros, name: '/c2/operator_log', messageType: 'std_msgs/String'});
@@ -744,7 +823,7 @@ function setupUI() {
   });
 
   app.audit = store.get('c2.audit', []);
-  renderAudit(); renderAlerts();
+  renderAudit(); renderAlerts(); renderMission();
   setInterval(() => {
     $('dtg').textContent = dtg();
     updateLink();

@@ -98,6 +98,10 @@ aceeași redirectare ca ele:
 decizie: în secundele acelea nu gândește nimeni, persoana merge. Pentru al doilea intrus dintr-o
 misiune nominală iese în jur de 20 s, iar aceea este exact miza deciziei de la secțiunea 5.
 
+Același jurnal se publică și viu, pe `/mission/state`, de unde îl ia centrul de comandă
+(secțiunea 2): panoul din browser și fișierul predat sunt construite de aceeași funcție, deci nu pot
+arăta cifre diferite pentru aceeași intervenție.
+
 `reactie_s` iese aproape de zero, și nu e o scăpare: detecția este emulată (secțiunea 2), deci nodul
 vede persoana la breșă din prima clipă în care intră. Faza rămâne în tabel pentru că aici s-ar vedea
 întârzierea unui lanț de percepție real, dacă acesta ar înlocui emulatorul. Coloana `robot` nu vine
@@ -142,6 +146,7 @@ alocatorul își alegea singur cea mai urgentă țintă și ignora alegerea coor
 | Confirmarea operatorului | — | `noduri/pas_predare.py` publică `HANDOVER T<id>` pe `/c2/ack` în numele operatorului (`confirmare:=auto`); cu `confirmare:=manual` o dă un om | interfața grafică a operatorului |
 | Legătura radio | canalul radio simulat (`radio_channel`), monitorul de legătură la bord | — | bruiajul |
 | Echipa de intervenție din afara bazei (opțională, `INTERVENTIE=true`) | duba, cei doi cercetași (modele cu tracțiune diferențială) și cei trei militari (actori animați) sunt corpuri în Gazebo, iar nodul le citește pozițiile din simulare, nu le presupune | `reinforcement`: sirena (`/base/siren`), duba care intră pe drumul de acces și oprește în fața porții la secunda 30, trei militari care coboară în linie și intră pe poartă, doi roboți de cercetare care caută breșele pe o pistă la 1 m în afara gardului, raportează breșa găsită și cer un militar care o păzește până la fixare (`/perimeter/sealed`) | planificarea Nav2: duba și cercetașii merg pe geometria fixă din `reinforcement.py`, nu pe plan, ca să nu mai pun trei stive Nav2 pe aceeași mașină |
+| Centrul de comandă (opțional, `PANOU=true ./1_mediu.sh`) | — | `perimeter_defense_dashboard`: harta bazei, pistele, contactele, alertele și **tabloul misiunii** citit de pe `/mission/state` — a câta misiune din serie, regula, ordinea incidentelor, faza fiecărei intervenții pe o bară la aceeași scară și starea finală; în browser pe http://localhost:2525, prin rosbridge | bateria și legătura radio ale UGV-urilor sunt simulate în panou și marcate ca atare |
 | Escortarea la celulă | militarul care a preluat persoana o duce la clădirea de detenție și raportează `Custody.DETAINED`, apoi se întoarce la postul lui | persoana predată intră **în custodie**: nu mai este detectată din clipa predării (ca până acum), dar rămâne un corp în bază și merge pe unde merge escorta lui, până când aceasta raportează că este în celulă (`/sim/actors/<id>/escort`); abia atunci iese din simulare | — |
 | Izolarea și breșa preluată | ambele intră în **starea finală** a misiunii (secțiunea 1): sarcina nu se mai încheie la predare, iar misiunea nu este `COMPLETA` dacă persoana nu a ajuns în clădirea de detenție sau dacă breșa nu a fost ținută de un om | — | — |
 | Preluarea breșei față de închiderea ei | militarul GIR raportează pe `/perimeter/breaches_held` breșa pe care o ține; închiderea drumului de intrare rămâne treaba echipei de intervenție (`/perimeter/sealed`, `INTERVENTIE=true`) | emulatorul intrușilor citește numai `/perimeter/sealed`, deci un militar la breșă nu schimbă traseul niciunui incident din scenariu | — |
