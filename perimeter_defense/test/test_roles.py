@@ -5,8 +5,8 @@ import math
 import pytest
 
 from perimeter_defense.core.roles import (BLOCK, DROPPED, ENGAGE, FAILED, FLANK, GUARD,
-                                          RoleParams, ThreatInfo, allocate, dropped_streak,
-                                          nav_abort_kind, point_along)
+                                          RoleParams, ThreatInfo, allocate, nav_abort_kind,
+                                          point_along, stuck_streak)
 
 # Robots on a line: A near the threat, C near the objective.
 ENGAGE_T = {('A', 1): 2.0, ('B', 1): 5.0, ('C', 1): 9.0,
@@ -102,34 +102,51 @@ def test_point_along():
 
 
 # -- aborted Nav2 goals ------------------------------------------------------
-GRACE, MAX, WINDOW = 0.5, 3, 2.0
+GRACE, MAX, WINDOW, EPS = 0.5, 3, 2.0, 0.15
+PERIOD, WAITED = 0.3, 0.024       # how often the allocator sends, how fast the goal comes back
 
 
-def test_a_goal_the_navigator_dropped_at_once_is_sent_again():
-    assert nav_abort_kind(0.024, GRACE, 1, MAX) == DROPPED
+def refusals(step_m, n=12, period=PERIOD, waited=WAITED):
+    """The allocator's own loop: a goal every `period`, refused `waited` after it was
+    sent, with the robot `step_m` further on each time. Returns what each refusal was
+    taken for, and the run of refusals the last one belonged to."""
+    streak, at, start, where = 0, -1e9, 0.0, 0.0
+    kinds = []
+    for i in range(n):
+        now = i * period
+        streak = stuck_streak(streak, now - at, WINDOW, abs(where - start), EPS)
+        at = now
+        if streak == 1:
+            start = where
+        kinds.append(nav_abort_kind(waited, GRACE, streak, MAX))
+        where += step_m
+    return kinds, streak
+
+
+def test_a_robot_driving_after_somebody_is_never_counted_as_stuck():
+    """The regression: counting every quick refusal took the robots out of the chase in
+    the middle of it, and a five-mission series came back with no task done at all."""
+    kinds, streak = refusals(PERIOD * 0.9)      # about 0.9 m/s, the speed of a UGV
+    assert set(kinds) == {DROPPED} and streak == 1
+
+
+def test_a_robot_that_gets_nowhere_is_a_navigation_failure():
+    """lup2, half a metre inside the container, told to drive, in the same place."""
+    kinds, _ = refusals(0.0)
+    assert kinds[:MAX] == [DROPPED] * MAX
+    assert set(kinds[MAX:]) == {FAILED}
+
+
+def test_creeping_along_the_wall_does_not_pass_for_driving():
+    kinds, _ = refusals(0.01)                   # 3 cm/s: wheels turning, going nowhere
+    assert kinds[-1] == FAILED
 
 
 def test_a_goal_that_was_navigated_and_then_aborted_is_a_failure():
     assert nav_abort_kind(4.0, GRACE, 1, MAX) == FAILED
 
 
-def test_the_same_goal_dropped_over_and_over_is_a_failure():
-    """The real run: the planner could not plan from where the robot stood, so every
-    goal came back aborted in 24 ms, the allocator sent it again, and the robot was
-    still in exactly the same place fifty seconds later."""
-    streak, kind = 0, DROPPED
-    for _ in range(10):
-        streak = dropped_streak(streak, 0.3, WINDOW)
-        kind = nav_abort_kind(0.024, GRACE, streak, MAX)
-        if kind == FAILED:
-            break
-    assert kind == FAILED and streak == MAX + 1
-
-
-def test_drops_far_apart_do_not_add_up():
+def test_refusals_far_apart_do_not_add_up():
     """A robot taken over from its patrol drops one now and then, all mission long."""
-    streak = 0
-    for _ in range(10):
-        streak = dropped_streak(streak, 30.0, WINDOW)
-        assert nav_abort_kind(0.024, GRACE, streak, MAX) == DROPPED
-    assert streak == 1
+    kinds, streak = refusals(0.0, period=30.0)
+    assert set(kinds) == {DROPPED} and streak == 1

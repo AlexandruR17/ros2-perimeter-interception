@@ -133,29 +133,30 @@ def _cost_of(previous: Assignment, robots: Sequence[str], targets: Sequence[Thre
 DROPPED, FAILED = 'dropped', 'failed'
 
 
-def dropped_streak(previous: int, since: float, window: float) -> int:
-    """How many goals the navigator has dropped in a row, this one included.
+def stuck_streak(previous: int, since: float, window: float, moved: float, eps: float) -> int:
+    """Goals refused in a row with the robot still where the run of refusals began.
 
-    One that comes long after the last starts a new run: a robot taken over from its
-    patrol drops a goal once in a while all through a mission, and those are not the
-    same thing as a robot dropping one every tick.
+    A robot driving after somebody has goals refused all the time: the block point moves
+    as the man walks, and he is himself an obstacle in the local map, so the goal next to
+    him often lands where no plan can end. Those are not failures, and counting them took
+    the robots out of the chase in the middle of it. What a chase never looks like is a
+    robot that gets nowhere: `moved` is its distance from where the run started, not from
+    the last goal, which comes back refused in 24 ms, too soon for anything to move.
+    A run restarts when the robot has got somewhere, or after `window` of quiet.
     """
-    return previous + 1 if since <= window else 1
+    return previous + 1 if moved <= eps and since <= window else 1
 
 
 def nav_abort_kind(waited: float, grace: float, streak: int, streak_max: int) -> str:
     """What an aborted Nav2 goal means: one the navigator let go of, or a failure.
 
-    A goal that comes back aborted within `grace` of being sent was not navigated at
-    all; usually the navigator was still running something else (the patrol goal of a
-    robot being taken over) and dropped it, so the right answer is to send it again.
-    But if that keeps happening, sending it again is itself the problem: a planner
-    that cannot plan from where the robot stands aborts in a millisecond, and a new
-    goal every tick leaves Nav2 no room to run its own recovery. A robot wedged
-    against a container was still being told to drive, and still standing in exactly
-    the same place, fifty seconds later. So past `streak_max` in a row it counts as
-    what it is: a navigation failure, which falls the robot back and gives the target
-    to somebody who can reach it.
+    A goal that comes back aborted within `grace` of being sent was not navigated at all,
+    and the right answer is to send it again. But a robot that stands still while every
+    goal is refused at once is not being taken over: its own cell is occupied, which the
+    planner refuses in a millisecond. One stood half a metre inside a container, told to
+    drive, in exactly the same place, for fifty seconds. Past `streak_max` of those in a
+    row it counts as a navigation failure, which falls the robot back and gives the
+    target to somebody who can reach it.
     """
     return DROPPED if waited < grace and streak <= streak_max else FAILED
 

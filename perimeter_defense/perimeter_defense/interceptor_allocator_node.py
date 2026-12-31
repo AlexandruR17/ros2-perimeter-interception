@@ -175,8 +175,9 @@ class RobotState:
     goal_time: float = -1e9
     goal_handle: object = None
     goal_seq: int = 0                # number of the last goal sent; older answers are ignored
-    nav_dropped: int = 0             # goals dropped by the navigator in a row, see nav_abort_kind
+    nav_dropped: int = 0             # goals refused with the robot still, see nav_abort_kind
     nav_dropped_at: float = -1e9     # when the last of them came back
+    nav_stuck_pose: Optional[XY] = None   # where the robot was when the run of refusals began
     nav_quiet_until: float = -1e9    # no goal before this: Nav2 is given room to recover
     pose: Optional[Tuple[float, float, float]] = None
     hold_since: float = 0.0
@@ -267,8 +268,9 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('lost_guard_timeout', 300.0)  # s guarding after TRACK_LOST without CLOSE
         self.declare_parameter('nav_failures_max', 2)       # aborted goals in a row before the fallback
         self.declare_parameter('nav_abort_grace', 0.5)      # s, an abort this soon is a preemption
-        self.declare_parameter('nav_dropped_max', 3)        # dropped goals in a row before it counts
+        self.declare_parameter('nav_dropped_max', 8)        # refusals in a row, robot still, before it counts
         self.declare_parameter('nav_dropped_window', 2.0)   # s, longer apart and the run starts over
+        self.declare_parameter('nav_stuck_m', 0.15)         # m, less than this since the goal is standing still
         self.declare_parameter('nav_retry_pause', 1.0)      # s without a goal, for Nav2 to recover
         self.declare_parameter('fallback_time', 10.0)       # s guarding after the fallback
         self.declare_parameter('objective_alert_distance', 2.0)  # m, intruder this close: OBJECTIVE_THREAT
@@ -341,6 +343,7 @@ class InterceptorAllocatorNode(Node):
         self.nav_abort_grace = float(gp('nav_abort_grace'))
         self.nav_dropped_max = int(gp('nav_dropped_max'))
         self.nav_dropped_window = float(gp('nav_dropped_window'))
+        self.nav_stuck_m = float(gp('nav_stuck_m'))
         self.nav_retry_pause = float(gp('nav_retry_pause'))
         self.fallback_time = float(gp('fallback_time'))
         self.objective_alert_d = float(gp('objective_alert_distance'))
@@ -1309,21 +1312,26 @@ class InterceptorAllocatorNode(Node):
             now = self.now_s()
             waited = now - r.goal_time
             r.goal = None           # send it again (or the fallback goal)
-            streak = roles.dropped_streak(r.nav_dropped, now - r.nav_dropped_at,
-                                          self.nav_dropped_window)
+            moved = (math.dist(r.pose[:2], r.nav_stuck_pose)
+                     if r.pose and r.nav_stuck_pose else math.inf)
+            streak = roles.stuck_streak(r.nav_dropped, now - r.nav_dropped_at,
+                                        self.nav_dropped_window, moved, self.nav_stuck_m)
+            r.nav_dropped, r.nav_dropped_at = streak, now
+            if streak == 1:         # a new run: from here on, has it got anywhere?
+                r.nav_stuck_pose = r.pose[:2] if r.pose else None
             if roles.nav_abort_kind(waited, self.nav_abort_grace,
                                     streak, self.nav_dropped_max) == roles.DROPPED:
-                r.nav_dropped, r.nav_dropped_at = streak, now
                 self.get_logger().warn(
                     f'{r.name}: Nav2 goal dropped {waited * 1e3:.0f} ms after it was sent '
                     f'(handover of the navigator), sending it again')
                 return
-            # Not a handover: stop sending for a moment, so the navigator can run its
-            # own recovery instead of starting over on every tick. The run is kept, not
-            # reset: a robot that cannot plan from where it stands must not be given
-            # another three tries before the next failure is counted.
-            r.nav_dropped, r.nav_dropped_at = streak, now
-            r.nav_quiet_until = now + self.nav_retry_pause
+            if streak > self.nav_dropped_max:
+                # Standing still with every goal refused at once: stop sending for a
+                # moment, so the navigator can run its own recovery instead of starting
+                # over on every tick.
+                r.nav_quiet_until = now + self.nav_retry_pause
+                where = f' from {r.pose[0]:.2f}, {r.pose[1]:.2f}' if r.pose else ''
+                self.get_logger().warn(f'{r.name}: {streak} goals refused without moving{where}')
             r.nav_failures += 1
             self.get_logger().warn(f'{r.name}: Nav2 goal aborted ({r.nav_failures} in a row)')
             if self.engagement == 'contain' and r.task == roles.ENGAGE and \
