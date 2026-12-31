@@ -1,5 +1,7 @@
 """Transponder based identification."""
 
+import math
+
 from perimeter_defense.core.iff import (FRIEND, HOSTILE, LOST, NEUTRALIZED, TRACKED, UNKNOWN, Fix,
                                         IffClassifier, IffParams, TrackView)
 
@@ -162,3 +164,67 @@ def test_a_soldier_crossing_an_intruder_does_not_make_him_one_of_ours():
         t = float(k)
         iff.update([intruder], [Fix('GIR-1', (26.0 + k, 16.0), t)], t)
     assert iff.tracks[1].classification == HOSTILE
+
+
+def walk(start, target, speed):
+    """Positions of somebody walking from start towards target, every half second."""
+    d = math.dist(start, target)
+    u = ((target[0] - start[0]) / d, (target[1] - start[1]) / d)
+    at = lambda t: (start[0] + u[0] * speed * t, start[1] + u[1] * speed * t)    # noqa: E731
+    return at, (u[0] * speed, u[1] * speed)
+
+
+def run(track_at, v, fix_at, until=10.0, rate=0.5, fix_every=1.0):
+    """The classifier at its own rate, with transponder fixes at 1 Hz. Returns, for each
+    class, the first moment the track was given it."""
+    iff = IffClassifier(IffParams())
+    first, t, stamp = {}, 0.0, 0.0
+    while t <= until:
+        res = iff.update([TrackView(1, TRACKED, track_at(t), v)],
+                         [Fix('GIR-1', fix_at(stamp), stamp)], t)
+        first.setdefault(res[1].classification, t)
+        t += rate
+        if t - stamp >= fix_every:
+            stamp = t
+    return first
+
+
+def test_a_soldier_on_a_breach_does_not_make_the_man_coming_through_it_one_of_ours():
+    """The real case: he stands 1.5 m inside the north breach, and everybody who comes
+    through walks past him within a metre. His transponder used to claim that track - the
+    intruder read FRIEND, so he was no longer a threat the fleet could be sent to, and the
+    tracker refused to tie the breach report to him and opened a second track in his
+    place."""
+    at, v = walk((30.5, 27.2), (20.5, 9.2), 0.6)       # north breach -> the depot
+    first = run(at, v, lambda t: (30.5, 24.5))         # the soldier holding the breach
+    assert FRIEND not in first
+    assert first.get(HOSTILE, 99.0) <= 6.0
+
+
+def test_a_man_walking_slowly_past_the_sentry_is_not_adopted_either():
+    at, v = walk((0.8, 9.5), (20.5, 9.2), 0.45)        # west breach, slow
+    first = run(at, v, lambda t: (3.5, 9.5))
+    assert FRIEND not in first
+
+
+def test_our_man_keeps_his_transponder_while_he_walks():
+    """The fix is a metre off and jumps about; it still walks with him, so he stays ours."""
+    at, v = walk((10.0, 20.0), (25.0, 20.0), 0.9)
+    first = run(at, v, lambda t: (at(t)[0] + (1.0 if int(t) % 2 else -1.0), at(t)[1] + 0.5))
+    assert first.get(FRIEND, 99.0) <= 4.0 and HOSTILE not in first
+
+
+def test_a_sentry_standing_at_his_post_is_ours():
+    first = run(lambda t: (3.5, 9.5), (0.0, 0.0),
+                lambda t: (3.5 + (1.0 if int(t) % 2 else -1.0), 9.5))
+    assert first.get(FRIEND, 99.0) <= 4.0 and HOSTILE not in first
+
+
+def test_one_fix_read_twice_is_one_match():
+    """The classifier runs faster than the transponders report. Counting every read as a
+    match made min_matches mean a second and a half instead of four reports."""
+    iff = IffClassifier(IffParams(min_matches=4))
+    track, fix = [view(1, (5.0, 5.0))], [Fix('GIR-1', (5.2, 5.0), 0.0)]
+    for t in (0.0, 0.5, 1.0, 1.4):
+        res = iff.update(track, fix, t)
+    assert res[1].matches == 1 and res[1].classification != FRIEND

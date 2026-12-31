@@ -60,6 +60,7 @@ class IffParams:
     hostile_after: float = 2.0   # s of lidar tracking without transponder -> HOSTILE
     robot_gate: float = 0.6      # m, max distance between a robot fix and a track
     hostile_sticky: bool = True  # a fix never claims a track that is already HOSTILE
+    claim_drift: float = 1.2     # m a track may walk away from the fix that is claiming it
 
 
 @dataclass
@@ -89,6 +90,12 @@ class TrackIff:
     matches: int = 0
     lidar_since: Optional[float] = None     # start of the current lidar tracking
     last_state: int = ALERT
+    claim_by: str = ''                      # the transponder claiming the track right now
+    claim_track: Optional[XY] = None        # where the track was when it began claiming it
+    claim_fix: Optional[XY] = None          # and where the transponder was
+    claim_stamp: float = -math.inf          # stamp of the last fix counted as a match
+    claim_seen: float = -math.inf           # last time the two were within the gate
+    claim_denied: bool = False              # the track walked away from this transponder
 
 
 @dataclass
@@ -124,12 +131,31 @@ class IffClassifier:
             cost = np.array([[self._cost(t, f, now) for f in fresh] for t in candidates])
             matches, _, _ = associate(cost, p.gate)
             for i, j in matches:
-                info = self.tracks[candidates[i].id]
-                tp = fresh[j].transponder
-                if now - info.last_match > p.friend_hold or tp != info.transponder:
-                    info.matches = 0
-                info.last_match, info.transponder = now, tp
-                info.matches += 1
+                t, f = candidates[i], fresh[j]
+                info = self.tracks[t.id]
+                if f.transponder != info.claim_by or now - info.claim_seen > p.friend_hold:
+                    info.claim_by, info.claim_denied = f.transponder, False
+                    info.claim_track, info.claim_fix = t.position, f.position
+                    info.matches, info.claim_stamp = 0, -math.inf
+                info.claim_seen = now
+                if info.claim_denied:
+                    continue
+                # A transponder is carried: our man and his fix walk away together. A
+                # track that walks off while the fix stays where it is belongs to somebody
+                # going past - the soldier holding a breach stands a metre from everyone
+                # who comes through it, and his transponder used to make the intruder one
+                # of ours for as long as the walk past lasted. Once that is clear, nothing
+                # of the claim counts: neither the matches it had gathered towards FRIEND,
+                # nor the time it bought the track against being called hostile.
+                if (math.dist(t.position, info.claim_track)
+                        - math.dist(f.position, info.claim_fix)) > p.claim_drift:
+                    info.claim_denied = True
+                    info.matches, info.last_match, info.transponder = 0, -math.inf, ''
+                    continue
+                info.last_match, info.transponder = now, f.transponder
+                if f.stamp > info.claim_stamp:    # one fix is one match, however often it is read
+                    info.claim_stamp = f.stamp
+                    info.matches += 1
 
         for t in tracks:
             info = self.tracks[t.id]
