@@ -122,6 +122,11 @@ interceptor_allocator:
     reacquire_radius: 3.0     # m, a new track this close to the last position is the same intruder
     lost_guard_timeout: 300.0 # s guarding the objective after TRACK_LOST without "CLOSE <id>"
     nav_failures_max: 2       # aborted Nav2 goals in a row before the fallback
+    nav_abort_grace: 0.5      # s, a goal aborted this soon was not navigated at all
+    nav_dropped_max: 8        # such refusals in a row, robot still, before one counts as a failure
+    nav_dropped_window: 2.0   # s, refusals further apart than this start a new run
+    nav_stuck_m: 0.15         # m from where the run began: less than this is standing still
+    nav_retry_pause: 1.0      # s without a goal after that, for Nav2 to run its own recovery
     fallback_time: 10.0       # s at the guard point after the fallback
     objective_alert_distance: 2.0  # m, intruder this close to the objective: OBJECTIVE_THREAT
     link_lost: 3.0            # s without transponder fixes from a robot: link lost (SAFE)
