@@ -123,6 +123,29 @@ def breaches_to_hold(crossed: Sequence[str], held: Sequence[str]) -> List[str]:
     return out
 
 
+def breach_watch_post(side: str, start: float, end: float, fence_min: XY, fence_max: XY,
+                      standoff: float, objective: XY) -> XY:
+    """Where a soldier stands to hold a breach: inside the fence, beside the gap.
+
+    Not in it. Two people a metre apart are one cluster of points to the lidar, so a
+    soldier standing in the gap takes the detections of everybody who comes through:
+    his own track is dragged onto the intruder, while the track the fence sensor opened
+    for that intruder stays behind on the fence line, where it is not even inside the
+    base, and dies there. The task was given that track, so it waits for a hostile
+    target that no longer exists.
+
+    He therefore steps aside, to the far side of the gap from the objective: he still
+    covers it, and nobody walking through to the depot passes within reach of him.
+    """
+    middle = (start + end) / 2.0
+    half = abs(end - start) / 2.0 + standoff
+    if side in ('north', 'south'):
+        y = fence_max[1] - standoff if side == 'north' else fence_min[1] + standoff
+        return (middle + (half if objective[0] < middle else -half), y)
+    x = fence_max[0] - standoff if side == 'east' else fence_min[0] + standoff
+    return (x, middle + (half if objective[1] < middle else -half))
+
+
 def can_send_holder(free: int, rezerva: int) -> bool:
     """Whether a soldier can be spared for a breach, keeping `rezerva` for hand-overs."""
     return free > max(0, rezerva)

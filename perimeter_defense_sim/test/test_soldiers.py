@@ -4,11 +4,10 @@ import math
 import os
 
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
-from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breaches_to_hold,
-                                            can_see, can_send_holder, holder_to_recall,
-                                            loop_waypoints, nearest_breach, pick_captive,
-                                            pursuit_step,
-                                            reported_state)
+from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breach_watch_post,
+                                            breaches_to_hold, can_see, can_send_holder,
+                                            holder_to_recall, loop_waypoints, nearest_breach,
+                                            pick_captive, pursuit_step, reported_state)
 from perimeter_defense_world.geometry import load_layout
 
 ZONES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -172,3 +171,48 @@ def test_with_no_breaches_at_all_nobody_came_through_one():
 
 def test_a_breach_exactly_at_the_limit_still_counts():
     assert nearest_breach({'north': (0.0, 0.0)}, (12.0, 0.0), 12.0) == 'north'
+
+
+def breach_entry(br):
+    """Where a person comes through a breach: the middle of the gap, on the fence."""
+    middle = (br.start + br.end) / 2.0
+    if br.side in ('north', 'south'):
+        return (middle, LAYOUT.fence_max[1] if br.side == 'north' else LAYOUT.fence_min[1])
+    return (LAYOUT.fence_max[0] if br.side == 'east' else LAYOUT.fence_min[0], middle)
+
+
+def away_from(p, a, b):
+    """How far p is from the straight line walked from a to b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)))
+    return math.dist(p, (a[0] + t * dx, a[1] + t * dy))
+
+
+def test_the_man_holding_a_breach_stands_beside_the_gap_not_in_it():
+    """Standing in the gap, he and whoever comes through are one cluster of points to
+    the lidar: his track is dragged onto the intruder and the track the fence sensor
+    opened for that intruder is left behind on the fence, where it dies. Beside the gap,
+    nobody walking in to the depot comes within reach of him."""
+    for br in LAYOUT.breaches:
+        post = breach_watch_post(br.side, br.start, br.end, LAYOUT.fence_min, LAYOUT.fence_max,
+                                 1.5, LAYOUT.objective_target)
+        assert away_from(post, breach_entry(br), LAYOUT.objective_target) >= 2.5
+
+
+def test_the_post_is_inside_the_fence_and_out_of_the_buildings():
+    planner = GridPlanner(LAYOUT)
+    for br in LAYOUT.breaches:
+        post = breach_watch_post(br.side, br.start, br.end, LAYOUT.fence_min, LAYOUT.fence_max,
+                                 1.5, LAYOUT.objective_target)
+        assert LAYOUT.fence_min[0] < post[0] < LAYOUT.fence_max[0]
+        assert LAYOUT.fence_min[1] < post[1] < LAYOUT.fence_max[1]
+        assert planner.plan(LAYOUT.detention.entry, post) is not None
+
+
+def test_he_steps_to_the_far_side_of_the_gap_from_the_objective():
+    """Towards the objective there is a man walking; the other side is empty."""
+    fmin, fmax = (0.0, 0.0), (40.0, 30.0)
+    assert breach_watch_post('north', 9.0, 12.0, fmin, fmax, 1.5, (5.0, 5.0)) == (13.5, 28.5)
+    assert breach_watch_post('north', 9.0, 12.0, fmin, fmax, 1.5, (30.0, 5.0)) == (7.5, 28.5)
+    assert breach_watch_post('west', 9.0, 12.0, fmin, fmax, 1.5, (20.0, 5.0)) == (1.5, 13.5)
+    assert breach_watch_post('east', 9.0, 12.0, fmin, fmax, 1.5, (20.0, 25.0)) == (38.5, 7.5)

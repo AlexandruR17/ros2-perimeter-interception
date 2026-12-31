@@ -51,11 +51,12 @@ from std_msgs.msg import String
 
 from perimeter_defense_msgs.msg import Alert, Custody, Track, TrackArray, Transponder
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
-from perimeter_defense_sim.reinforcement import breach_outside, sealed_breaches
-from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breaches_to_hold,
-                                            can_see, can_send_holder, holder_to_recall,
-                                            loop_waypoints, nearest_breach, nearest_index,
-                                            pick_captive, pursuit_step, reported_state)
+from perimeter_defense_sim.reinforcement import sealed_breaches
+from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breach_watch_post,
+                                            breaches_to_hold, can_see, can_send_holder,
+                                            holder_to_recall, loop_waypoints, nearest_breach,
+                                            nearest_index, pick_captive, pursuit_step,
+                                            reported_state)
 from perimeter_defense_world.geometry import load_layout
 
 XY = Tuple[float, float]
@@ -503,12 +504,13 @@ class SoldierControllerNode(Node):
             pass
 
     def breach_point(self, name: str) -> Optional[XY]:
-        """Where a soldier stands to hold a breach: inside the fence, facing out."""
+        """Where a soldier stands to hold a breach: inside the fence, beside the gap."""
         br = self.layout.breach_by_name(name)
         if br is None:
             return None
-        return breach_outside(br.side, br.start, br.end, self.layout.fence_min,
-                              self.layout.fence_max, -self.breach_standoff)
+        return breach_watch_post(br.side, br.start, br.end, self.layout.fence_min,
+                                 self.layout.fence_max, self.breach_standoff,
+                                 tuple(self.layout.objective_target))
 
     def holders(self) -> List[SoldierState]:
         """The soldiers sent to a breach, oldest order first."""
