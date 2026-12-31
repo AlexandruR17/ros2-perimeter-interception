@@ -130,6 +130,36 @@ def _cost_of(previous: Assignment, robots: Sequence[str], targets: Sequence[Thre
     return cost
 
 
+DROPPED, FAILED = 'dropped', 'failed'
+
+
+def dropped_streak(previous: int, since: float, window: float) -> int:
+    """How many goals the navigator has dropped in a row, this one included.
+
+    One that comes long after the last starts a new run: a robot taken over from its
+    patrol drops a goal once in a while all through a mission, and those are not the
+    same thing as a robot dropping one every tick.
+    """
+    return previous + 1 if since <= window else 1
+
+
+def nav_abort_kind(waited: float, grace: float, streak: int, streak_max: int) -> str:
+    """What an aborted Nav2 goal means: one the navigator let go of, or a failure.
+
+    A goal that comes back aborted within `grace` of being sent was not navigated at
+    all; usually the navigator was still running something else (the patrol goal of a
+    robot being taken over) and dropped it, so the right answer is to send it again.
+    But if that keeps happening, sending it again is itself the problem: a planner
+    that cannot plan from where the robot stands aborts in a millisecond, and a new
+    goal every tick leaves Nav2 no room to run its own recovery. A robot wedged
+    against a container was still being told to drive, and still standing in exactly
+    the same place, fifty seconds later. So past `streak_max` in a row it counts as
+    what it is: a navigation failure, which falls the robot back and gives the target
+    to somebody who can reach it.
+    """
+    return DROPPED if waited < grace and streak <= streak_max else FAILED
+
+
 def point_along(path: Sequence[Tuple[float, float]], distance: float) -> Tuple[float, float]:
     """Point at a given distance along a polyline (its end if shorter)."""
     left = distance

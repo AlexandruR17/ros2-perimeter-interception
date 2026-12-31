@@ -4,8 +4,9 @@ import math
 
 import pytest
 
-from perimeter_defense.core.roles import (BLOCK, ENGAGE, FLANK, GUARD, RoleParams, ThreatInfo,
-                                          allocate, point_along)
+from perimeter_defense.core.roles import (BLOCK, DROPPED, ENGAGE, FAILED, FLANK, GUARD,
+                                          RoleParams, ThreatInfo, allocate, dropped_streak,
+                                          nav_abort_kind, point_along)
 
 # Robots on a line: A near the threat, C near the objective.
 ENGAGE_T = {('A', 1): 2.0, ('B', 1): 5.0, ('C', 1): 9.0,
@@ -98,3 +99,37 @@ def test_point_along():
     assert point_along(path, 5.0) == pytest.approx((3.0, 2.0))
     assert point_along(path, 50.0) == (3.0, 4.0)
     assert math.isclose(point_along(path, 0.0)[0], 0.0)
+
+
+# -- aborted Nav2 goals ------------------------------------------------------
+GRACE, MAX, WINDOW = 0.5, 3, 2.0
+
+
+def test_a_goal_the_navigator_dropped_at_once_is_sent_again():
+    assert nav_abort_kind(0.024, GRACE, 1, MAX) == DROPPED
+
+
+def test_a_goal_that_was_navigated_and_then_aborted_is_a_failure():
+    assert nav_abort_kind(4.0, GRACE, 1, MAX) == FAILED
+
+
+def test_the_same_goal_dropped_over_and_over_is_a_failure():
+    """The real run: the planner could not plan from where the robot stood, so every
+    goal came back aborted in 24 ms, the allocator sent it again, and the robot was
+    still in exactly the same place fifty seconds later."""
+    streak, kind = 0, DROPPED
+    for _ in range(10):
+        streak = dropped_streak(streak, 0.3, WINDOW)
+        kind = nav_abort_kind(0.024, GRACE, streak, MAX)
+        if kind == FAILED:
+            break
+    assert kind == FAILED and streak == MAX + 1
+
+
+def test_drops_far_apart_do_not_add_up():
+    """A robot taken over from its patrol drops one now and then, all mission long."""
+    streak = 0
+    for _ in range(10):
+        streak = dropped_streak(streak, 30.0, WINDOW)
+        assert nav_abort_kind(0.024, GRACE, streak, MAX) == DROPPED
+    assert streak == 1

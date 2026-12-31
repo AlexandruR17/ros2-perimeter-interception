@@ -86,6 +86,21 @@ class GeodesicGrid:
                         best, best_d = (r, c), d
         return best
 
+    def free_point(self, p: XY) -> XY:
+        """p itself, or the centre of the nearest free cell if p is inside a building.
+
+        A goal inside a building is a goal the planner refuses: it aborts the plan in a
+        millisecond, which looks exactly like a navigator that dropped the goal, and the
+        robot is told to drive to a place no path leads to.
+        """
+        rc = self.cell_of(p)
+        if rc is not None and self.free[rc]:
+            return p
+        rc = self._nearest_free(p)
+        if rc is None:
+            return p
+        return (self.origin[0] + (rc[1] + 0.5) * self.res, self.origin[1] + (rc[0] + 0.5) * self.res)
+
     def distances_from(self, start: XY) -> Optional[np.ndarray]:
         """Driving distance (m) from start to every cell (rows x cols), inf where unreachable."""
         rc = self._nearest_free(start)
