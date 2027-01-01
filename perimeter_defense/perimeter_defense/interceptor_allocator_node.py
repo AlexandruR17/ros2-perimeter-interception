@@ -141,7 +141,7 @@ from perimeter_defense.core import roles
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor, SearchMemory,
                                             block_point, heading_point, in_block_position,
                                             keep_distance, path_length, retreat_to, should_warn,
-                                            walk_in_time)
+                                            walk_in_time, way_round)
 from perimeter_defense.core.standstill import Standstill
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
@@ -258,6 +258,7 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('warn_lead', 2.0)            # s, warn from the flank only this close to losing him
         self.declare_parameter('goal_tolerance', 0.35)      # m, Nav2 xy_goal_tolerance: a shorter move is a no-op
         self.declare_parameter('min_distance', 1.5)         # m, never closer to the intruder
+        self.declare_parameter('round_margin', 0.6)         # m beyond min_distance, the circle driven round him
         self.declare_parameter('block_standoff', 2.0)       # m in front of him on his way to the objective
         self.declare_parameter('block_cone_deg', 45.0)      # half angle of the blocking cone
         self.declare_parameter('stop_speed', 0.3)           # m/s, slower: he stopped
@@ -341,6 +342,7 @@ class InterceptorAllocatorNode(Node):
         self.goal_tol = float(gp('goal_tolerance'))
         self.stop_speed = float(gp('stop_speed'))
         self.min_d = float(gp('min_distance'))
+        self.round_margin = float(self.get_parameter('round_margin').value)
         self.block_standoff = float(gp('block_standoff'))
         self.cone = float(gp('block_cone_deg'))
         self.warn_period = float(gp('warn_period'))
@@ -685,6 +687,9 @@ class InterceptorAllocatorNode(Node):
         complied = self.compliance.update(t.id, now, him, (t.velocity.x, t.velocity.y), self.objective)
         facing = math.atan2(him[1] - goal[1], him[0] - goal[0])
         r.eta = self.driving_distance(r, goal) / self.planning_speed
+        if not positioned and self.grid is not None:
+            goal = way_round(me, him, goal, self.min_d + 0.1, self.min_d + self.round_margin,
+                             self.grid.is_free)
         if not (positioned or in_contact or d <= self.warn_d):
             # Within warn_distance the loudspeaker reaches him from any side: warn now and keep
             # driving to the block point. Warning only in the cone, or only at 3 m, let him walk
@@ -711,7 +716,7 @@ class InterceptorAllocatorNode(Node):
             # he stepped out of the cone: reposition
             self.send_goal(r, goal, facing, speed=cap)
         else:
-            self.cancel_goal(r)                     # in front of him: stay
+            self.cancel_goal(r, keep_escape=True)   # in front of him: stay
             r.eta = 0.0
         his_speed = math.hypot(t.velocity.x, t.velocity.y)
         his_eta = path_length(path) / his_speed if his_speed > self.stop_speed else math.inf
@@ -1430,12 +1435,16 @@ class InterceptorAllocatorNode(Node):
         for c in self.custody_out.values():
             self.custody_pub.publish(c)
 
-    def cancel_goal(self, r: RobotState) -> None:
+    def cancel_goal(self, r: RobotState, keep_escape: bool = False) -> None:
+        """keep_escape: the robot stays where it is for now, but a move that frees it from a
+        wall is finished. Beside a wall the block position came and went with the noise of
+        the track, and each time the move was cut short and the count began again."""
         if r.goal_handle is not None and getattr(r.goal_handle, 'status', 0) not in (
                 GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED):
             r.goal_handle.cancel_goal_async()
-        r.escape.cancel()
-        r.still.reset()
+        if not keep_escape:
+            r.escape.cancel()
+            r.still.reset()
         # Newer number: the answer to the canceled goal is no longer this robot's.
         r.goal_seq += 1
         r.goal, r.goal_handle = None, None

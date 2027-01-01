@@ -109,6 +109,7 @@ interceptor_allocator:
                               #   warn_lead s left: before he walks closer than min_distance, where no
                               #   block counts any more, or before he reaches the objective first.
     min_distance: 1.5         # m, never closer to the intruder
+    round_margin: 0.6         # m beyond min_distance: the circle a UGV drives round him to get in front
     block_standoff: 2.0       # m in front of him on his way to the objective
     block_cone_deg: 45.0      # half angle of the blocking cone around his way
     stop_speed: 0.3           # m/s, slower: he stopped

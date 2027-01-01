@@ -7,7 +7,8 @@ import pytest
 from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, LinkMonitor,
                                             SearchMemory, block_point, in_block_position,
                                             keep_distance, moving_away_speed, path_length,
-                                            point_on_path, retreat_to, should_warn, walk_in_time)
+                                            point_on_path, retreat_to, should_warn, walk_in_time,
+                                            way_round)
 
 PATH = [(0.0, 0.0), (4.0, 0.0), (4.0, 10.0)]   # intruder at the origin, objective at (4, 10)
 
@@ -142,3 +143,35 @@ def test_a_ugv_that_came_too_close_pulls_back_far_enough_to_be_driven():
     # Never a move the navigation would call already reached, whatever the tolerance is.
     assert retreat_to(positioned=True, min_distance=1.5, contact_distance=3.0,
                       goal_tolerance=1.0) == pytest.approx(2.6)
+
+
+# -- driving round him ---------------------------------------------------------
+def FREE(p):
+    return True
+
+
+def test_a_clear_way_is_left_alone():
+    assert way_round((0.0, 0.0), (5.0, 5.0), (10.0, 0.0), 1.6, 2.1, FREE) == (10.0, 0.0)
+
+
+def test_from_behind_him_the_way_leads_round_him():
+    robot, him, goal = (-4.0, 0.1), (0.0, 0.0), (2.0, 0.0)
+    for _ in range(40):
+        way = way_round(robot, him, goal, 1.6, 2.1, FREE)
+        for _ in range(3):                      # 0.3 m towards it, then it is asked again
+            d = math.dist(robot, way)
+            if d > 0.1:
+                robot = tuple(a + (b - a) * 0.1 / d for a, b in zip(robot, way))
+            assert math.dist(robot, him) >= 1.5
+    assert math.dist(robot, goal) < 0.15
+
+
+def test_it_takes_the_free_side():
+    robot, him, goal = (-2.1, 0.3), (0.0, 0.0), (2.0, 0.3)          # the left way is shorter
+    assert way_round(robot, him, goal, 1.6, 2.1, FREE)[1] > 0.0
+    assert way_round(robot, him, goal, 1.6, 2.1, lambda p: p[1] < 1.0)[1] < 0.0
+
+
+def test_with_no_free_side_the_goal_stays():
+    assert way_round((-2.1, 0.0), (0.0, 0.0), (2.0, 0.0), 1.6, 2.1,
+                     lambda p: abs(p[1]) < 1.0) == (2.0, 0.0)

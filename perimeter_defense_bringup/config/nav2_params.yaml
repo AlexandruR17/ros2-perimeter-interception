@@ -114,9 +114,12 @@ controller_server:
       # other side of a building; a UGV took the corner of the barracks at 2 m/s, hit it and
       # overturned, and from then on its wheels kept reporting motion.
       use_cost_regulated_linear_velocity_scaling: true
-      cost_scaling_dist: 0.9                 # m, from the robot centre; below the local inflation_radius
+      # 1.5 m, from the robot centre: braking from 2 m/s at the 2.25 m/s2 of the drive takes
+      # 0.9 m, the delays 0.3 m more, and the nose is 0.24 m ahead of the centre. With 0.9 m a
+      # UGV that turned towards the workshop from 1 m away was still at full speed, and hit it.
+      cost_scaling_dist: 1.5                 # m, below the local inflation_radius
       cost_scaling_gain: 1.0
-      inflation_cost_scaling_factor: 4.0     # the cost_scaling_factor of the local costmap
+      inflation_cost_scaling_factor: 3.0     # the cost_scaling_factor of the local costmap
       regulated_linear_scaling_min_radius: 0.9
       regulated_linear_scaling_min_speed: 0.4
       use_fixed_curvature_lookahead: false
@@ -165,8 +168,8 @@ local_costmap:
           obstacle_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0             # = inflation_cost_scaling_factor of the controller
-        inflation_radius: 1.0                # covers cost_scaling_dist
+        cost_scaling_factor: 3.0             # = inflation_cost_scaling_factor of the controller
+        inflation_radius: 1.6                # covers cost_scaling_dist
       always_send_full_costmap: true
 
 global_costmap:

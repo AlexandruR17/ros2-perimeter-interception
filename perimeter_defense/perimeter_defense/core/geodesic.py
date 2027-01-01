@@ -101,6 +101,10 @@ class GeodesicGrid:
             return p
         return (self.origin[0] + (rc[1] + 0.5) * self.res, self.origin[1] + (rc[0] + 0.5) * self.res)
 
+    def is_free(self, p: XY) -> bool:
+        """Whether a robot can stand at p."""
+        return self.free_point(p) == tuple(p)
+
     def distances_from(self, start: XY) -> Optional[np.ndarray]:
         """Driving distance (m) from start to every cell (rows x cols), inf where unreachable."""
         rc = self._nearest_free(start)

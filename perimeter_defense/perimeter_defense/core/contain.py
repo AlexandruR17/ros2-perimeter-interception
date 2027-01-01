@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 XY = Tuple[float, float]
 
@@ -146,6 +146,41 @@ def keep_distance(goal: XY, intruder: XY, min_distance: float) -> XY:
         return goal
     u = _unit(goal[0] - intruder[0], goal[1] - intruder[1]) or (1.0, 0.0)
     return (intruder[0] + u[0] * min_distance, intruder[1] + u[1] * min_distance)
+
+
+def _distance_to_segment(p: XY, a: XY, b: XY) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = dx * dx + dy * dy
+    k = 0.0 if n == 0.0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / n))
+    return math.dist(p, (a[0] + k * dx, a[1] + k * dy))
+
+
+def way_round(robot: XY, intruder: XY, goal: XY, clearance: float, radius: float,
+              is_free: Callable[[XY], bool], step_deg: float = 50.0) -> XY:
+    """The next point to drive to when the intruder stands between the robot and goal.
+
+    The navigation does not know about him, so its path to the block point leads through
+    him: a UGV that came up behind him drove at him, backed off to the minimum distance,
+    and drove at him again until the time was up. If the straight way passes closer than
+    `clearance` to him, this returns a point on the circle of `radius` around him, at most
+    step_deg further round, on the side where the whole arc is free (the shorter one when
+    both are). With no free side the goal comes back unchanged.
+    """
+    if _distance_to_segment(intruder, robot, goal) >= clearance:
+        return goal
+    start = math.atan2(robot[1] - intruder[1], robot[0] - intruder[0])
+    end = math.atan2(goal[1] - intruder[1], goal[0] - intruder[0])
+
+    def on_circle(a: float) -> XY:
+        return (intruder[0] + radius * math.cos(a), intruder[1] + radius * math.sin(a))
+
+    left = (end - start) % math.tau
+    for sweep in sorted((left, left - math.tau), key=abs):
+        n = max(1, math.ceil(abs(sweep) / math.radians(15.0)))
+        if all(is_free(on_circle(start + sweep * i / n)) for i in range(1, n + 1)):
+            step = math.copysign(min(abs(sweep), math.radians(step_deg)), sweep)
+            return on_circle(start + step)
+    return goal
 
 
 def moving_away_speed(position: XY, velocity: XY, objective: XY) -> float:
