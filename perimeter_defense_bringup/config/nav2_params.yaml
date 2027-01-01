@@ -109,7 +109,14 @@ controller_server:
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 1.0
       use_regulated_linear_velocity_scaling: true
-      use_cost_regulated_linear_velocity_scaling: false
+      # Slower next to a wall: 2 m/s in the open, in proportion to the distance once an
+      # obstacle is within cost_scaling_dist. When the target moves, the path can jump to the
+      # other side of a building; a UGV took the corner of the barracks at 2 m/s, hit it and
+      # overturned, and from then on its wheels kept reporting motion.
+      use_cost_regulated_linear_velocity_scaling: true
+      cost_scaling_dist: 0.9                 # m, from the robot centre; below the local inflation_radius
+      cost_scaling_gain: 1.0
+      inflation_cost_scaling_factor: 4.0     # the cost_scaling_factor of the local costmap
       regulated_linear_scaling_min_radius: 0.9
       regulated_linear_scaling_min_speed: 0.4
       use_fixed_curvature_lookahead: false
@@ -119,8 +126,11 @@ controller_server:
       allow_reversing: false
       max_angular_accel: 4.0
       max_robot_pose_search_dist: 10.0
-      use_cancel_deceleration: true
-      cancel_deceleration: 3.0
+      # Off: with it on, a goal that arrives while the controller is still braking for the
+      # cancelled one inherits the braking. The flag is cleared only by a controller reset, so
+      # the robot stands still with a valid path until the progress checker gives up
+      # (movement_time_allowance, 8 s). The velocity smoother already limits the deceleration.
+      use_cancel_deceleration: false
 
 local_costmap:
   local_costmap:
@@ -141,7 +151,7 @@ local_costmap:
         enabled: true
         observation_sources: scan
         scan:
-          topic: scan
+          topic: /ROBOT/scan               # absolute: a relative name resolves under the costmap node
           data_type: "LaserScan"
           max_obstacle_height: 2.5
           clearing: true
@@ -152,8 +162,8 @@ local_costmap:
           obstacle_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.55
+        cost_scaling_factor: 4.0             # = inflation_cost_scaling_factor of the controller
+        inflation_radius: 1.0                # covers cost_scaling_dist
       always_send_full_costmap: true
 
 global_costmap:
@@ -177,7 +187,7 @@ global_costmap:
         enabled: true
         observation_sources: scan
         scan:
-          topic: scan
+          topic: /ROBOT/scan               # absolute: a relative name resolves under the costmap node
           data_type: "LaserScan"
           max_obstacle_height: 2.5
           clearing: true
