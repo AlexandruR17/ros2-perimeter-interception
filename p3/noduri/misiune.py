@@ -73,6 +73,7 @@ import decizie
 import final
 import jurnal
 import tablou
+from urmarire import urmas
 from decizie import Amenintare, Ugv
 from pas import Pas, callsign
 from pas_predare import PasPredare
@@ -115,6 +116,8 @@ class MisiuneFOB3(Misiune):
                                           #   between incidents is only a choice if it sees them
         p('legare_m', 12.0)               # m, a new track this close to a breach belongs to its task
         p('reluare_s', 45.0)              # s to wait for a lost intruder to be seen again
+        p('redenumire_m', 1.0)            # m, the track of a task is gone and this close to it there is
+                                          #   a hostile one: the same person under another number
         p('reluare_m', 10.0)              # m, a new track this close to where the lost one
                                           #   vanished is the same intruder, seen again
         p('pregatire_s', 180.0)           # s to bring both UGVs back to patrol
@@ -144,6 +147,7 @@ class MisiuneFOB3(Misiune):
         self.fix = {}                     # callsign -> (position, t)
         self.adevar, self.t_adevar = {}, None     # truth of the emulator, evaluation only
         self.legat = {}                   # task id -> track id
+        self.sarcina_acum = None          # the task whose steps are running
         self.vazute = set()               # tracks already bound or seen
         self.prima = {}                   # track -> position where it was first seen
         self.ultima = {}                  # track -> position where it was seen last. The first
@@ -189,7 +193,9 @@ class MisiuneFOB3(Misiune):
 
     # -- inputs -------------------------------------------------------------
     def on_tracks(self, m):
+        inainte = self.tracks
         self.tracks = {int(t.id): t for t in m.tracks}
+        self.urmeaza_redenumirea(inainte)
         self.t_tracks = self.secunde()
         for i, t in self.tracks.items():
             # Where each track was first seen. A task is bound to its breach by this and
@@ -199,6 +205,23 @@ class MisiuneFOB3(Misiune):
             self.prima.setdefault(i, (t.position.x, t.position.y))
             self.prima_t.setdefault(i, self.timp_misiune())
             self.ultima[i] = (t.position.x, t.position.y)   # and where it was seen last
+
+    def urmeaza_redenumirea(self, inainte):
+        """A bound track that the tracker merged into the alert of the same person: the
+        task keeps the person, not the number (noduri/urmarire.py)."""
+        for sid, i in list(self.legat.items()):
+            if not i or i not in inainte or i in self.tracks:
+                continue
+            ostili = {k: (t.position.x, t.position.y) for k, t in self.tracks.items()
+                      if t.state == Track.STATE_TRACKED and t.classification == Track.CLASS_HOSTILE}
+            nou = urmas(self.ultima.get(i), ostili, self.legat.values(), self.g('redenumire_m'))
+            if nou is None:
+                continue
+            self.legat[sid] = nou
+            self.vazute.add(nou)
+            if self.sarcina_acum is not None and self.sarcina_acum['id'] == sid:
+                self.sarcina_acum['track'] = nou
+            self.get_logger().info(f'{sid}: track T{i} a devenit T{nou} (aceeasi persoana)')
 
     def on_role(self, m):
         self.roles[m.robot] = (m.role, int(m.track_id), self.secunde())
@@ -576,6 +599,7 @@ class MisiuneFOB3(Misiune):
             self.ordinea.append(self.curent)
         if not self.legat.get(s['id']):
             self.leaga_trackuri([s])
+        self.sarcina_acum = s
         s['track'] = self.legat.get(s['id'], 0)
         s.setdefault('robot', '')
         if not s['track']:

@@ -113,15 +113,24 @@ C2 și așteaptă ca ambii UGV să fie din nou în patrulare, cu fix radio și f
 perimetru. Recuperarea de după eșec (secțiunea 4) este tot nemăsurată ca pas, dar timpul ei intră în
 durata misiunii.
 
-**Ce am schimbat la pasul din P2.** Două lucruri, marcate cu „P3:" în `noduri/pas.py`:
+**Ce am schimbat la pasul din P2.** Trei lucruri, marcate cu „P3:" în `noduri/pas.py`:
 
 1. ținta vine din sarcina curentă (`self.sarcina['track']`), nu mai este „prima țintă ostilă găsită",
    iar UGV-ul cerut de decizie (`self.sarcina['robot']`) este trimis alocatorului pe `/c2/tasking`,
    sub forma `ENGAGE T<track> <ugv>`;
-2. în misiune, `pregateste()` nu mai închide incidentul anterior: starea de început o face misiunea.
+2. în misiune, `pregateste()` nu mai închide incidentul anterior: starea de început o face misiunea;
+3. pasul se încheie când UGV-ul este în poziția de blocare **și oprit**, în același moment. Înainte se
+   încheia la prima clipă în poziție, verifica din nou după oprire și renunța dacă intrusul mai făcuse un
+   pas, chiar cu 20 s rămase din timpul maxim. Acum continuă până ține poziția sau până expiră timpul.
 
-Contractul pasului nu s-a schimbat: aceleași precondiții, același timp maxim (dublul ETA, între 15 și
-60 s), aceeași condiție de succes pe pozițiile reale și aceeași stare sigură.
+Criteriul de succes nu s-a relaxat: aceeași poziție de blocare, măsurată pe pozițiile reale, aceeași
+oprire confirmată din `/odom`, reverificate la sfârșitul pasului. Precondițiile, timpul maxim (dublul
+ETA, între limitele din `noduri/pas.py`) și starea sigură au rămas aceleași. Schimbarea se aplică la fel
+ambelor reguli de decizie. Rulările făcute înaintea ei nu se compară direct cu cele de după.
+
+Tot în misiune, sarcina urmărește persoana, nu numărul: când urmăritorul unește trackul lidar al unui
+intrus cu alerta care l-a anunțat, trackul lidar dispare, iar sarcina trece pe numărul alertei
+(`noduri/urmarire.py`).
 
 **Ce am adăugat în proiect.** Alocatorul (`interceptor_allocator`) a primit o intrare nouă,
 `/c2/tasking`: `ENGAGE <track> [ugv]` pune o țintă prima în ordine și, când este numit un robot, îi dă
@@ -456,7 +465,7 @@ regulii naive se vede o singură dată, dar se vede foarte clar: un intruș ajun
 
 | Din kit, nemodificat | Al meu |
 |---|---|
-| `noduri/saii4.py` (clasele `Misiune` și `Pas`, scrierea CSV-urilor, `ruleaza`), `compara.py`, `_comun.sh`, scripturile `0_verifica.sh` ... `6_compara.sh`, `impacheteaza.sh`, `dovezi/colecteaza.sh` | cele cinci noduri din `noduri/`: `misiune.py`, `pas.py`, `pas_predare.py`, `emulator.py`, `decizie.py` |
+| `noduri/saii4.py` (clasele `Misiune` și `Pas`, scrierea CSV-urilor, `ruleaza`), `compara.py`, `_comun.sh`, scripturile `0_verifica.sh` ... `6_compara.sh`, `impacheteaza.sh`, `dovezi/colecteaza.sh` | `misiune.py`, `pas.py`, `pas_predare.py`, `emulator.py` și modulele fără ROS `decizie.py`, `final.py`, `jurnal.py`, `tablou.py`, `urmarire.py`, toate din `noduri/` |
 | forma contractului unui pas: precondiții, timp maxim, condiție de succes, stare sigură | scenariile din `date/scenarii.json` și parametrii din `config.sh` |
 | coloanele măsurate și regula de comparație (întâi sarcinile reușite, apoi `marja_min_s`) | toate pachetele `perimeter_defense*` din `ws/src`: lumea FOB-3 și harta, cei doi UGV cu Nav2, urmăritorul, IFF, alocatorul cu modul de blocare, militarii GIR la posturi, panoul de stare |
 | — | intrarea nouă `/c2/tasking` a alocatorului, prin care decizia misiunii chiar schimbă cine pleacă |

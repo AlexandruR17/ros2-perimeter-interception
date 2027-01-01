@@ -57,6 +57,7 @@ from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense_msgs.msg import RoleAssignment, Track, TrackArray, Transponder
 from perimeter_defense_world.geometry import load_layout
 from saii4 import PasMasurat, Rezultat, ruleaza
+from urmarire import Asezare
 
 R = RoleAssignment
 ENGAGED = (R.INTERCEPT, R.WARN, R.CONTACT)
@@ -354,6 +355,10 @@ class Pas(PasMasurat):
         if cerut is not None:
             # P3: the target is the incident of the task, not whichever threat is found first.
             def al_sarcinii():
+                nonlocal cerut
+                # Read again every time: the tracker may merge the track into the alert that
+                # announced him while the step waits, and the mission then renames the task.
+                cerut = self.ceruta()[0] or cerut
                 t = self.threats().get(cerut)
                 if t is None:
                     return False
@@ -404,6 +409,7 @@ class Pas(PasMasurat):
         t0 = self.secunde()
         last = t0
         repetat = t0
+        asezare = Asezare()
         while self.secunde() - t0 <= t_max:
             self.asteapta(0.1)
             now = self.secunde()
@@ -430,6 +436,7 @@ class Pas(PasMasurat):
                 # the step follows the UGV engaged now, the role log records the handover.
                 self.get_logger().info(f'target T{self.proprii["tinta"]} handed over: {r} -> {other}')
                 r = self.engaged = other
+                self.viteza, self.t_viteza, asezare = None, None, Asezare()
                 self.proprii['robot'] = r
             why = self.cancel_reason(r)
             if why:
@@ -438,21 +445,26 @@ class Pas(PasMasurat):
             # it warns the intruder and keeps the minimum distance from here on).
             # A hidden intruder (failure) is not blocked, even if a UGV happens to stand next
             # to his hiding place while the track is still predicted (LOST comes after 1.5 s).
-            if self.t_hidden is None and self.block_check(r)[0] and \
-                    (self.role(r) or (None,))[0] in (R.WARN, R.CONTACT):
-                self.time_margin(r)
+            # P3: and it holds it: stopped there, both at the same moment. Until then the intruder
+            # walks on, and the step used to end at the first instant in position, check again
+            # after the stop, and give up with 20 s left if he had taken one more step.
+            in_pozitie, _, _, d_him = self.block_check(r)
+            in_pozitie = in_pozitie and self.t_hidden is None and \
+                (self.role(r) or (None,))[0] in (R.WARN, R.CONTACT)
+            oprit = self.proaspat(self.t_viteza, 0.5) and self.viteza <= self.g('prag_oprire')
+            if asezare.actualizeaza(in_pozitie, oprit, d_him):
+                self.time_margin(asezare.marja)
                 return Rezultat('OK', 'in block position')
         # Maximum time: read the positions first (contract): already in position counts.
         if self.t_hidden is None and self.block_check(r)[0]:
-            self.time_margin(r)
+            self.time_margin(self.block_check(r)[3])
             return Rezultat('OK', 'maximum time, but in block position')
         return Rezultat('TIMP_DEPASIT', f'not in block position after {t_max:.0f} s')
 
-    def time_margin(self, r):
+    def time_margin(self, d_him):
         """Time margin of the block, at the moment the UGV is in the block position: how
         long the intruder would still need, walking along his path, to reach the alert
         zone of the depot entrance. Positive: the UGV was in position before he arrived."""
-        d_him = self.block_check(r)[3]
         if d_him == d_him:                                # not NaN
             self.proprii['marja_s'] = round((d_him - self.g('depozit_alerta_m')) / self.g('viteza_intrus'), 1)
 
