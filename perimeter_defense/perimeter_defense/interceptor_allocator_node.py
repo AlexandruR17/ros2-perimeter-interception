@@ -142,8 +142,10 @@ from perimeter_defense.core.contain import (ComplianceParams, ComplianceWatch, L
                                             block_point, heading_point, in_block_position,
                                             keep_distance, path_length, retreat_to, should_warn,
                                             walk_in_time)
+from perimeter_defense.core.standstill import Standstill
 from perimeter_defense.core.transport import choose_transport, pickup_point
 from perimeter_defense.core.interception import Interception, intercept_point, resample_along
+from perimeter_defense.escape import Escape
 from perimeter_defense.ros_utils import lookup_pose2d, spin_node, to_sec
 from perimeter_defense_msgs.msg import (Alert, Custody, PredictedPathArray, RoleAssignment, Track,
                                         TrackArray, Transponder)
@@ -179,6 +181,8 @@ class RobotState:
     nav_dropped_at: float = -1e9     # when the last of them came back
     nav_stuck_pose: Optional[XY] = None   # where the robot was when the run of refusals began
     nav_quiet_until: float = -1e9    # no goal before this: Nav2 is given room to recover
+    still: Optional[Standstill] = None    # told to drive and not driving, for how long
+    escape: Optional[Escape] = None       # the move that frees it
     pose: Optional[Tuple[float, float, float]] = None
     hold_since: float = 0.0
     escort_phase: str = ''          # lead, handover
@@ -272,6 +276,11 @@ class InterceptorAllocatorNode(Node):
         self.declare_parameter('nav_dropped_window', 2.0)   # s, longer apart and the run starts over
         self.declare_parameter('nav_stuck_m', 0.15)         # m, less than this since the goal is standing still
         self.declare_parameter('nav_retry_pause', 1.0)      # s without a goal, for Nav2 to recover
+        self.declare_parameter('still_time', 1.5)           # s without moving or turning, goal far: move out
+        self.declare_parameter('still_turn', 0.3)           # rad, turning more than this is not standing still
+        self.declare_parameter('still_goal_distance', 0.6)  # m, a goal this close is as good as reached
+        self.declare_parameter('escape_distance', 0.4)      # m, back (or forward) to get room to turn
+        self.declare_parameter('escape_speed', 0.3)         # m/s
         self.declare_parameter('fallback_time', 10.0)       # s guarding after the fallback
         self.declare_parameter('objective_alert_distance', 2.0)  # m, intruder this close: OBJECTIVE_THREAT
         self.declare_parameter('link_lost', 3.0)            # s without fixes: link lost
@@ -345,6 +354,7 @@ class InterceptorAllocatorNode(Node):
         self.nav_dropped_window = float(gp('nav_dropped_window'))
         self.nav_stuck_m = float(gp('nav_stuck_m'))
         self.nav_retry_pause = float(gp('nav_retry_pause'))
+        self.still_time = float(gp('still_time'))
         self.fallback_time = float(gp('fallback_time'))
         self.objective_alert_d = float(gp('objective_alert_distance'))
         self.compliance = ComplianceWatch(ComplianceParams(float(gp('stop_speed')), float(gp('away_speed')),
@@ -382,6 +392,9 @@ class InterceptorAllocatorNode(Node):
                 speed_pub=self.create_publisher(SpeedLimit, f'/{t}/speed_limit', 10))
             route = layout_routes[t]
             self.homes[t] = (tuple(route[0]), math.atan2(route[1][1] - route[0][1], route[1][0] - route[0][0]))
+        for r in (*self.robots.values(), *self.transports.values()):
+            r.still = Standstill(self.nav_stuck_m, float(gp('still_turn')), float(gp('still_goal_distance')))
+            r.escape = Escape(self, r.name, float(gp('escape_distance')), float(gp('escape_speed')))
         self.handovers: Dict[int, Tuple[str, str]] = {}    # track -> (transport, interceptor holding him)
         self.dispatch_timeout = float(self.get_parameter('dispatch_timeout').value)
         self.handover_d = float(self.get_parameter('handover_distance').value)
@@ -1265,6 +1278,14 @@ class InterceptorAllocatorNode(Node):
             # between the robot and him. Moved before the comparison below, so that the same
             # unreachable goal does not read as a new one on every tick.
             goal = self.grid.free_point(goal)
+        if r.escape.busy:
+            return
+        if not r.safe and r.still.update(r.pose, goal, now) >= self.still_time:
+            self.cancel_goal(r)
+            if r.escape.start():
+                self.get_logger().warn(f'{r.name}: standing still at {r.pose[0]:.2f}, {r.pose[1]:.2f} '
+                                       f'with the goal at {goal[0]:.2f}, {goal[1]:.2f}: moving out')
+                return
         if r.goal is not None:
             moved = math.hypot(goal[0] - r.goal[0], goal[1] - r.goal[1])
             if moved <= self.resend_d and now - r.goal_time < self.resend_t:
@@ -1413,6 +1434,8 @@ class InterceptorAllocatorNode(Node):
         if r.goal_handle is not None and getattr(r.goal_handle, 'status', 0) not in (
                 GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED):
             r.goal_handle.cancel_goal_async()
+        r.escape.cancel()
+        r.still.reset()
         # Newer number: the answer to the canceled goal is no longer this robot's.
         r.goal_seq += 1
         r.goal, r.goal_handle = None, None

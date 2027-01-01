@@ -127,6 +127,11 @@ interceptor_allocator:
     nav_dropped_window: 2.0   # s, refusals further apart than this start a new run
     nav_stuck_m: 0.15         # m from where the run began: less than this is standing still
     nav_retry_pause: 1.0      # s without a goal after that, for Nav2 to run its own recovery
+    still_time: 1.5           # s neither moving nor turning with the goal elsewhere: move out of there
+    still_turn: 0.3           # rad, turning more than this is not standing still
+    still_goal_distance: 0.6  # m, a goal this close is as good as reached
+    escape_distance: 0.4      # m, straight back, or forward if the back is not free
+    escape_speed: 0.3         # m/s, the Nav2 behaviours check the local costmap all the way
     fallback_time: 10.0       # s at the guard point after the fallback
     objective_alert_distance: 2.0  # m, intruder this close to the objective: OBJECTIVE_THREAT
     link_lost: 3.0            # s without transponder fixes from a robot: link lost (SAFE)
