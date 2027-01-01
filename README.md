@@ -322,7 +322,7 @@ ros2 topic pub --once /c2/mode std_msgs/msg/String "{data: predictive}"
   objective). The interception point is the first predicted point q(t) the
   robot reaches no later than the target:
   `(driving_distance(robot, q) + turn / turn_rate * v) / v + margin <= t`
-  with v = 1.6 m/s planning speed, 0.3 s margin and the time to turn towards
+  with v = 1.35 m/s planning speed, 0.3 s margin and the time to turn towards
   the point. If no point qualifies, the robot goes to the last predicted
   point (usually towards the objective). Within 2 m it goes straight for the
   target.

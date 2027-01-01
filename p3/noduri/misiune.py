@@ -100,7 +100,7 @@ class MisiuneFOB3(Misiune):
                                           #   endless margin. Low enough that the difference
                                           #   between a slow and a hurried intruder, which is what
                                           #   decides who is taken first, is not flattened away.
-        p('viteza_planificare', 1.6)      # m/s, assumed UGV speed (the allocator uses the same)
+        p('viteza_planificare', 1.35)     # m/s, assumed UGV speed (the allocator uses the same)
         p('ocol', 1.3)                    # detour factor of the straight line, for the UGV estimate
         p('rotire_s', 2.0)                # s added to the UGV estimate for turning
         p('block_standoff', 2.0)          # m in front of the intruder, as in the allocator
