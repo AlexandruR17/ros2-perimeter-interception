@@ -60,12 +60,14 @@ import math
 import numpy as np
 from nav_msgs.msg import OccupancyGrid
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import Bool, String, UInt32
 
 from perimeter_defense.core.contain import heading_point
 from perimeter_defense.core.geodesic import GeodesicGrid
 from perimeter_defense_msgs.msg import (Custody, RoleAssignment, Track, TrackArray,
                                         Transponder)
+from perimeter_defense_sim.start_position import (TOPIC_REPORT, TOPIC_REQUEST, missing,
+                                                  read_report)
 from perimeter_defense_world.geometry import load_layout
 from saii4 import Misiune, Rezultat, StareNecunoscuta, ruleaza
 
@@ -186,6 +188,9 @@ class MisiuneFOB3(Misiune):
         self.create_timer(0.5, self.publica_tabloul)
         self.ack_pub = self.create_publisher(String, '/c2/ack', 10)
         self.tasking_pub = self.create_publisher(String, '/c2/tasking', 10)
+        self.start_pub = self.create_publisher(Bool, TOPIC_REQUEST, 10)
+        self.la_start = {}                # who reports his start position -> (there, t)
+        self.create_subscription(String, TOPIC_REPORT, self.on_la_start, 10)
         self.neutralize_pub = self.create_publisher(UInt32, '/threats/neutralize', 10)
 
     def g(self, nume):
@@ -225,6 +230,11 @@ class MisiuneFOB3(Misiune):
 
     def on_role(self, m):
         self.roles[m.robot] = (m.role, int(m.track_id), self.secunde())
+
+    def on_la_start(self, m):
+        r = read_report(m.data)
+        if r is not None:
+            self.la_start[r[0]] = (r[1], self.secunde())
 
     def on_fix(self, m):
         poz = (m.position.x, m.position.y)
@@ -538,8 +548,19 @@ class MisiuneFOB3(Misiune):
                 self.neutralize_pub.publish(UInt32(data=i))
             self.ack_pub.publish(String(data=f'CLOSE {i}'))
         inchise = {}
+        self.la_start = {}
+        cerut = [-1e9]
+
+        def nesositi():
+            # Every mission starts from the same places, whatever the previous one was and
+            # whoever decided in it. Asked again every second: silence lets them go.
+            if self.secunde() - cerut[0] >= 1.0:
+                cerut[0] = self.secunde()
+                self.start_pub.publish(Bool(data=True))
+            return missing(self.robots, self.la_start, self.secunde())
 
         def gata():
+            lipsesc = nesositi()
             for r in self.robots:                 # a lost track keeps a UGV on SEARCH or GUARD
                 v = self.roles.get(r)
                 if v and v[0] in (R.SEARCH, R.GUARD) and v[1] and \
@@ -547,7 +568,7 @@ class MisiuneFOB3(Misiune):
                     inchise[v[1]] = self.secunde()
                     self.ack_pub.publish(String(data=f'CLOSE {v[1]}'))
             roluri = [self.roles.get(r) for r in self.robots]
-            return (self.grid is not None and self.proaspat(self.t_tracks, 2.0)
+            return (not lipsesc and self.grid is not None and self.proaspat(self.t_tracks, 2.0)
                     and not self.amenintari_vii()
                     and all(v is not None and self.proaspat(v[2], 2.0) and v[0] == R.PATROL
                             for v in roluri)
@@ -560,10 +581,13 @@ class MisiuneFOB3(Misiune):
             de_ce = ('lipseste harta' if self.grid is None else
                      'nu vin /threats/tracks (ruleaza urmaritorul?)' if not self.proaspat(self.t_tracks, 2.0)
                      else f'amenintari ramase: {sorted(self.amenintari_vii())}' if self.amenintari_vii()
-                     else f'nu sunt in patrulare: {lipsa}')
+                     else f'nu sunt in patrulare: {lipsa}' if lipsa
+                     else f'nu sunt la punctul de start: {nesositi()}')
+            self.start_pub.publish(Bool(data=False))
             return Rezultat('ESUAT', f'starea de inceput nu a fost atinsa: {de_ce}')
         self.repune_emulatoarele()        # a new mission starts without an active failure
         self.asteapta(1.0)
+        self.start_pub.publish(Bool(data=False))
         return True
 
     def pas_cu_jurnal(self, pas, s):

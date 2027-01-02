@@ -5,6 +5,10 @@ NavigateToPose goals, and caps the speed at the patrol speed through the Nav2
 controller speed_limit topic. Patrol can be paused at runtime by publishing
 False on 'patrol_enable'; the threat response layer uses this to take over
 the robot and gives it back by publishing True.
+
+Asked on /exercise/return_to_start (start_position.py), it drives to the first
+waypoint of the route, where the robot is put at launch, and waits there until
+it is let go; the patrol then starts from the beginning of the route.
 """
 
 from __future__ import annotations
@@ -20,8 +24,10 @@ from nav2_msgs.msg import SpeedLimit
 from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 
+from perimeter_defense_sim.start_position import (TOPIC_REPORT, TOPIC_REQUEST, StartRequest,
+                                                  report)
 from perimeter_defense_world.geometry import load_layout
 
 Point = Tuple[float, float]
@@ -34,6 +40,7 @@ class PatrolNode(Node):
         self.declare_parameter('zones_file', '')
         self.declare_parameter('global_frame', 'map')
         self.declare_parameter('patrol_speed', 0.8)
+        self.declare_parameter('return_speed', 1.5)       # m/s, back to the start of an exercise
         self.declare_parameter('start_index', 1)
         self.declare_parameter('retry_delay', 2.0)
         self.declare_parameter('enabled', True)
@@ -44,6 +51,7 @@ class PatrolNode(Node):
         layout = load_layout(zones_file or None)
         if route_name not in layout.patrol_routes:
             raise RuntimeError(f'no patrol route "{route_name}" in zones.yaml')
+        self.route_name = self.get_namespace().strip('/') or route_name
         self.route: List[Point] = layout.patrol_routes[route_name]
         self.frame: str = self.get_parameter('global_frame').value
         self.speed: float = self.get_parameter('patrol_speed').value
@@ -60,11 +68,36 @@ class PatrolNode(Node):
         self.goal_handle = None
         self.busy = False
         self.retry_at: Optional[float] = None
+        self.return_speed = float(self.get_parameter('return_speed').value)
+        self.start = StartRequest()
+        self.returning = False                  # the request to go to the start is on
+        self.at_start = False
+        self.report_pub = self.create_publisher(String, TOPIC_REPORT, 10)
+        self.create_subscription(Bool, TOPIC_REQUEST, self.on_return, 10)
         self.create_timer(0.5, self.tick)
         self.get_logger().info(f'patrol route "{route_name}" with {len(self.route)} waypoints')
 
     def now_s(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
+
+    def on_return(self, msg: Bool) -> None:
+        if self.start.update(msg.data, self.now_s()):
+            self.get_logger().info('back to the start of the route')
+            self.returning, self.at_start = True, False
+            self.index, self.busy, self.retry_at = 0, False, None      # the next tick sends it there
+            self.goal_handle, self.seq = None, self.seq + 1      # the answer to the old goal is not it
+
+    def step_return(self) -> bool:
+        """True while the robot has to stand at the start of its route."""
+        if not self.returning:
+            return False
+        if not self.start.active(self.now_s()):
+            self.returning = self.at_start = False
+            self.index, self.busy, self.retry_at = 1 % len(self.route), False, None
+            self.goal_handle, self.seq = None, self.seq + 1
+            return False
+        self.report_pub.publish(String(data=report(self.route_name, self.at_start)))
+        return self.at_start
 
     def on_enable(self, msg: Bool) -> None:
         if msg.data == self.enabled:
@@ -75,16 +108,20 @@ class PatrolNode(Node):
             self.goal_handle.cancel_goal_async()
             self.goal_handle = None
             self.busy = False
+        if not msg.data:
+            self.at_start = False               # called away: if still wanted there, it goes again
 
     def publish_speed_limit(self) -> None:
         msg = SpeedLimit()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.percentage = False
-        msg.speed_limit = float(self.speed)
+        msg.speed_limit = float(self.return_speed if self.returning else self.speed)
         self.speed_pub.publish(msg)
 
     def tick(self) -> None:
         if not self.enabled:
+            return
+        if self.step_return():
             return
         self.publish_speed_limit()
         if self.busy and self.goal_handle is None and self.now_s() - self.sent_at > self.response_timeout:
@@ -145,6 +182,11 @@ class PatrolNode(Node):
         self.goal_handle = None
         self.busy = False
         if not self.enabled:
+            return
+        if self.returning:
+            # There, or not there and then the same place again: never the next waypoint.
+            self.at_start = status == GoalStatus.STATUS_SUCCEEDED
+            self.retry_at = None if self.at_start else self.now_s() + self.retry_delay
             return
         if status == GoalStatus.STATUS_SUCCEEDED:
             self.index = (self.index + 1) % len(self.route)

@@ -47,11 +47,13 @@ from geometry_msgs.msg import Pose, Vector3
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 from perimeter_defense_msgs.msg import Alert, Custody, Track, TrackArray, Transponder
 from perimeter_defense_sim.path_planning import GridPlanner, plan_route
 from perimeter_defense_sim.reinforcement import sealed_breaches
+from perimeter_defense_sim.start_position import (TOPIC_REPORT, TOPIC_REQUEST, StartRequest,
+                                                  report)
 from perimeter_defense_sim.soldiers import (ObserverParams, SightingLog, breach_watch_post,
                                             breaches_to_hold, can_see, can_send_holder,
                                             holder_to_recall, loop_waypoints, nearest_breach,
@@ -196,6 +198,9 @@ class SoldierControllerNode(Node):
         self.create_subscription(Alert, '/fleet/alerts', self.on_fleet_alert, 10)
         self.create_subscription(Alert, '/perimeter/fence_alert', self.on_fence_alert, 10)
         self.create_subscription(String, '/saii4/rulare', self.on_rulare, 10)
+        self.start = StartRequest()
+        self.start_pub = self.create_publisher(String, TOPIC_REPORT, 10)
+        self.create_subscription(Bool, TOPIC_REQUEST, self.on_return, 10)
         self.create_timer(0.1, self.tick)
         self.create_timer(self.tx_period, self.send_transponders)
         self.create_timer(1.0, self.repeat_custody)
@@ -470,6 +475,19 @@ class SoldierControllerNode(Node):
         if name and name not in self.crossed:
             self.crossed.append(name)
 
+    def on_return(self, msg: Bool) -> None:
+        """The next exercise starts with everybody at his post (start_position.py). Whoever
+        still walks somebody to the cell finishes that first and then goes back."""
+        if self.start.update(msg.data, self.now_s()):
+            for st in self.holders():
+                self.send_home(st)
+            self.crossed = []
+        if msg.data:
+            posted = [s for s in self.soldiers.values() if s.post]
+            there = all(s.mode in ('patrol', 'observing') and s.pose
+                        and math.dist(s.pose, s.post) <= 2 * self.post_tol for s in posted)
+            self.start_pub.publish(String(data=report('soldiers', there)))
+
     def on_rulare(self, msg: String) -> None:
         """A new run of the exercise: the breaches of the previous one are history.
 
@@ -519,6 +537,8 @@ class SoldierControllerNode(Node):
 
     def man_breaches(self, now: float) -> None:
         """Send somebody to each open breach, and report the ones held long enough."""
+        if self.start.active(now):
+            return                          # everybody is called back to his post
         tinute = [s.breach for s in self.holders()]
         for name in breaches_to_hold(self.crossed, tinute):
             free = self.free_soldiers()

@@ -113,6 +113,14 @@ C2 și așteaptă ca ambii UGV să fie din nou în patrulare, cu fix radio și f
 perimetru. Recuperarea de după eșec (secțiunea 4) este tot nemăsurată ca pas, dar timpul ei intră în
 durata misiunii.
 
+**Același start pentru fiecare misiune.** Tot în `pregateste_misiunea()`, UGV-urile sunt aduse la
+primul punct al rutei lor de patrulare, adică exact unde le pune simularea la lansare, iar militarii GIR
+la posturile lor. Cererea merge pe `/exercise/return_to_start`, fiecare răspunde pe `/exercise/at_start`,
+iar misiunea începe doar când au ajuns toți. Înainte, fiecare misiune pornea de unde îi lăsase pe roboți
+cea anterioară, iar locul acela depindea de regula de decizie: cu referința, LUP-2 rămânea des lângă
+breșa de nord, pe unde intră primul intrus al misiunii următoare. Comparația măsura astfel și locul de
+pornire, nu doar decizia. Rulările de dinaintea acestei schimbări nu se compară cu cele de după.
+
 **Ce am schimbat la pasul din P2.** Trei lucruri, marcate cu „P3:" în `noduri/pas.py`:
 
 1. ținta vine din sarcina curentă (`self.sarcina['track']`), nu mai este „prima țintă ostilă găsită",
